@@ -23,7 +23,7 @@ use parking_lot::{Mutex as PkMutex, MutexGuard as PkMutexGuard, RwLock};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
-use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch};
+use tokio::sync::{Mutex, Notify, OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio_stream::StreamExt;
 use tokio_util::codec::{Decoder, FramedRead};
@@ -175,6 +175,8 @@ enum EventSpoolItem {
 
 #[derive(Default)]
 struct EventDepth {
+    capacity: usize,
+    released: Notify,
     current: AtomicUsize,
     peak: AtomicUsize,
 }
@@ -201,7 +203,27 @@ impl EventDepthPermit {
 
 impl Drop for EventDepthPermit {
     fn drop(&mut self) {
-        self.depth.current.fetch_sub(self.count, Ordering::SeqCst);
+        let previous = self.depth.current.fetch_sub(self.count, Ordering::SeqCst);
+        // 等待者只在满队列时注册；仅跨过容量边界需要通知。
+        if previous >= self.depth.capacity && previous - self.count < self.depth.capacity {
+            self.depth.released.notify_one();
+        }
+    }
+}
+
+// 批量匹配后的响应已从 pending 移除；reader 被取消时也必须计入未投递结果。
+struct UnpublishedResponses<'a> {
+    inner: &'a Inner,
+    remaining: usize,
+}
+
+impl Drop for UnpublishedResponses<'_> {
+    fn drop(&mut self) {
+        if self.remaining != 0 {
+            self.inner
+                .events_dropped
+                .fetch_add(self.remaining as u64, Ordering::Relaxed);
+        }
     }
 }
 
@@ -809,6 +831,7 @@ struct Inner {
     event_admission: StdMutex<EventAdmissionState>,
     event_depth: Arc<EventDepth>,
     event_spool_capacity: usize,
+    reader_event_wait: Duration,
     event_tickets: Arc<EventTicketTracker>,
     event_overflowed: AtomicBool,
     unexpected_pdu_log_at: AtomicU64,
@@ -1180,12 +1203,12 @@ impl Inner {
         })
     }
 
-    /// 延迟发布型事件（DELIVER 写门控）的工单预留：溢出时进入 Overflowed 并
-    /// 触发有界关闭，但本事件仍尽力保留一个工单；工单在事件发布前保持追踪
-    /// （drain_event_tickets 据此等待）。
-    fn reserve_deferred_event(
+    /// DELIVER 写门控工单的同步准入。容量暂满且不允许溢出时返回 None，
+    /// reader 释放锁后等待；预算耗尽后才沿用 emergency 工单和有界关闭。
+    fn try_reserve_deferred_event(
         self: &Arc<Self>,
-    ) -> std::result::Result<EventTicket, EventReservationError> {
+        overload: bool,
+    ) -> Option<std::result::Result<EventTicket, EventReservationError>> {
         let mut start_overload_close = false;
         let reservation = {
             let mut admission = self
@@ -1203,13 +1226,18 @@ impl Inner {
                             Ok(ticket) => Ok(ticket),
                             Err(()) => {
                                 *admission = EventAdmissionState::Overflowed;
+                                self.event_depth.released.notify_one();
                                 self.event_overflowed.store(true, Ordering::Release);
                                 start_overload_close = true;
                                 Err(EventReservationError::Overflowed)
                             }
                         }
                     } else {
+                        if !overload {
+                            return None;
+                        }
                         *admission = EventAdmissionState::Overflowed;
+                        self.event_depth.released.notify_one();
                         self.event_overflowed.store(true, Ordering::Release);
                         start_overload_close = true;
                         self.make_event_ticket()
@@ -1222,7 +1250,7 @@ impl Inner {
         if start_overload_close {
             self.start_event_overload_close();
         }
-        reservation
+        Some(reservation)
     }
 
     /// 立即发布型事件（SubmitResp / SubmitTimeout / SubmitDropped）的投递：
@@ -1230,6 +1258,15 @@ impl Inner {
     /// 与一次 channel 跳转。admission 语义与原 reserve_event + publish 一致：
     /// 溢出时进入 Overflowed 并触发有界关闭，但本期事件仍尽力投递一次。
     fn emit_event(self: &Arc<Self>, event: Event) -> bool {
+        self.try_emit_event(event, true)
+            .expect("允许溢出时不会返回待重试事件")
+    }
+
+    fn try_emit_event(
+        self: &Arc<Self>,
+        event: Event,
+        overload: bool,
+    ) -> std::result::Result<bool, Event> {
         let mut start_overload_close = false;
         let sent = {
             let mut admission = self
@@ -1243,6 +1280,9 @@ impl Inner {
                     // 与 Deferred 一致，在为当前事件计入深度前检查普通容量。
                     let has_capacity =
                         self.event_depth.current.load(Ordering::SeqCst) < self.event_spool_capacity;
+                    if !has_capacity && !overload {
+                        return Err(event);
+                    }
                     let item = EventSpoolItem::Direct {
                         event,
                         _depth_permit: EventDepthPermit::new(self.event_depth.clone()),
@@ -1252,6 +1292,7 @@ impl Inner {
                             Ok(()) => true,
                             Err(_) => {
                                 *admission = EventAdmissionState::Overflowed;
+                                self.event_depth.released.notify_one();
                                 self.event_overflowed.store(true, Ordering::Release);
                                 start_overload_close = true;
                                 false
@@ -1259,6 +1300,7 @@ impl Inner {
                         }
                     } else {
                         *admission = EventAdmissionState::Overflowed;
+                        self.event_depth.released.notify_one();
                         self.event_overflowed.store(true, Ordering::Release);
                         start_overload_close = true;
                         self.event_spool_tx.try_send(item).is_ok()
@@ -1272,7 +1314,80 @@ impl Inner {
         if !sent {
             self.events_dropped.fetch_add(1, Ordering::Relaxed);
         }
-        sent
+        Ok(sent)
+    }
+
+    /// 只有 reader 使用此等待器；准入检查和实际入队仍在同一个锁内完成。
+    async fn admit_reader_event<T>(
+        &self,
+        started_at: Instant,
+        mut attempt: impl FnMut(bool) -> Option<T>,
+    ) -> T {
+        if let Some(result) = attempt(false) {
+            return result;
+        }
+        // 单 reader：注册后再次检查容量，避免许可释放与休眠之间丢失唤醒。
+        let _ticket = {
+            let _admission = self
+                .event_admission
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            EventTicketGuard::new(self.event_tickets.clone())
+        };
+        let deadline = tokio::time::Instant::from_std(started_at) + self.reader_event_wait;
+        let mut phase_rx = self.phase_tx.subscribe();
+        loop {
+            let notified = self.event_depth.released.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.phase() == ConnectionPhase::Closed || tokio::time::Instant::now() >= deadline {
+                break;
+            }
+            if let Some(result) = attempt(false) {
+                return result;
+            }
+            tokio::select! {
+                biased;
+                _ = wait_until_closed(&mut phase_rx) => break,
+                _ = tokio::time::sleep_until(deadline) => break,
+                _ = &mut notified => {}
+            }
+        }
+        // 超时或关闭后沿用原有 emergency 入队、关闭与丢弃计数。
+        attempt(true).expect("允许溢出时必须结束准入")
+    }
+
+    async fn reserve_reader_event(
+        self: &Arc<Self>,
+        started_at: Instant,
+    ) -> std::result::Result<EventTicket, EventReservationError> {
+        self.admit_reader_event(started_at, |overload| {
+            if self.phase() == ConnectionPhase::Closed {
+                Some(Err(EventReservationError::Closed))
+            } else {
+                self.try_reserve_deferred_event(overload)
+            }
+        })
+        .await
+    }
+
+    async fn emit_reader_event(self: &Arc<Self>, event: Event) -> bool {
+        let mut pending = Some(event);
+        self.admit_reader_event(Instant::now(), |overload| {
+            if self.phase() == ConnectionPhase::Closed {
+                pending.take();
+                self.events_dropped.fetch_add(1, Ordering::Relaxed);
+                return Some(false);
+            }
+            match self.try_emit_event(pending.take().expect("待准入事件"), overload) {
+                Ok(sent) => Some(sent),
+                Err(event) => {
+                    pending = Some(event);
+                    None
+                }
+            }
+        })
+        .await
     }
 
     fn begin_event_drain(&self) {
@@ -1300,6 +1415,7 @@ impl Inner {
             return false;
         }
         *admission = EventAdmissionState::Sealed;
+        self.event_depth.released.notify_one();
         true
     }
 
@@ -1310,6 +1426,7 @@ impl Inner {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if *admission != EventAdmissionState::Terminal {
             *admission = EventAdmissionState::Sealed;
+            self.event_depth.released.notify_one();
         }
     }
 
@@ -1346,6 +1463,7 @@ impl Inner {
                 EventAdmissionState::Open | EventAdmissionState::Draining
             ) {
                 *admission = EventAdmissionState::Overflowed;
+                self.event_depth.released.notify_one();
             }
         }
         self.start_event_overload_close();
@@ -1367,6 +1485,7 @@ impl Inner {
             return;
         }
         *admission = EventAdmissionState::Terminal;
+        self.event_depth.released.notify_one();
         drop(admission);
         let reason = self
             .terminal_reason
@@ -1661,7 +1780,10 @@ impl CmppConnection {
         let (cleanup_complete_tx, _) = watch::channel(false);
         let (workers_complete_tx, _) = watch::channel(false);
         let (event_tickets_pending_tx, _) = watch::channel(0usize);
-        let event_depth = Arc::new(EventDepth::default());
+        let event_depth = Arc::new(EventDepth {
+            capacity: event_spool_capacity,
+            ..Default::default()
+        });
         let event_tickets = Arc::new(EventTicketTracker {
             pending_tx: event_tickets_pending_tx,
         });
@@ -1676,6 +1798,8 @@ impl CmppConnection {
             event_admission: StdMutex::new(EventAdmissionState::Open),
             event_depth,
             event_spool_capacity,
+            reader_event_wait: Duration::from_millis(params.event_backpressure_timeout_ms)
+                .min(Duration::from_secs(params.response_timeout)),
             event_tickets,
             event_overflowed: AtomicBool::new(false),
             unexpected_pdu_log_at: AtomicU64::new(u64::MAX),
@@ -2815,7 +2939,7 @@ async fn reader_task(
         //    Closed 之后不再消费缓冲中残留的帧 ——
         loop {
             if *phase_rx.borrow() == ConnectionPhase::Closed {
-                flush_submit_resps(&inner, &mut pending_resps);
+                flush_submit_resps(&inner, &mut pending_resps).await;
                 return;
             }
             let frame = match codec.decode(&mut read_buf) {
@@ -2823,7 +2947,7 @@ async fn reader_task(
                 Ok(None) => break,
                 Err(e) => {
                     log::warn!("CMPP decode 错误: {}", e);
-                    flush_submit_resps(&inner, &mut pending_resps);
+                    flush_submit_resps(&inner, &mut pending_resps).await;
                     break 'outer e;
                 }
             };
@@ -2833,13 +2957,18 @@ async fn reader_task(
                 Pdu::SubmitResp(resp) => {
                     pending_resps.push((sequence_id, resp.msg_id, resp.result));
                     if pending_resps.len() >= SUBMIT_RESP_BATCH_MAX {
-                        flush_submit_resps(&inner, &mut pending_resps);
+                        flush_submit_resps(&inner, &mut pending_resps).await;
                     }
                 }
                 Pdu::Deliver(deliver) => {
-                    flush_submit_resps(&inner, &mut pending_resps);
+                    let response_budget_started_at = Instant::now();
+                    flush_submit_resps(&inner, &mut pending_resps).await;
                     inner.delivers_received.fetch_add(1, Ordering::Relaxed);
-                    let event_ticket = match inner.reserve_deferred_event() {
+                    let reservation = match inner.try_reserve_deferred_event(false) {
+                        Some(reservation) => reservation,
+                        None => inner.reserve_reader_event(response_budget_started_at).await,
+                    };
+                    let event_ticket = match reservation {
                         Ok(ticket) => ticket,
                         Err(EventReservationError::Overflowed) => {
                             log::debug!("event backlog 关闭期间忽略未确认的 DELIVER");
@@ -2854,7 +2983,6 @@ async fn reader_task(
                             result: 0,
                         }),
                     );
-                    let response_budget_started_at = Instant::now();
                     let outbound = Outbound::event_after_write(
                         resp.encode(),
                         response_budget_started_at,
@@ -2889,7 +3017,7 @@ async fn reader_task(
                     }
                 }
                 Pdu::ActiveTest => {
-                    flush_submit_resps(&inner, &mut pending_resps);
+                    flush_submit_resps(&inner, &mut pending_resps).await;
                     if send_until_closed(
                         &inner.control_tx,
                         Frame::new(sequence_id, Pdu::ActiveTestResp).encode(),
@@ -2902,11 +3030,11 @@ async fn reader_task(
                     }
                 }
                 Pdu::ActiveTestResp => {
-                    flush_submit_resps(&inner, &mut pending_resps);
+                    flush_submit_resps(&inner, &mut pending_resps).await;
                     inner.heartbeat_pending.write().remove(&sequence_id);
                 }
                 Pdu::Terminate => {
-                    flush_submit_resps(&inner, &mut pending_resps);
+                    flush_submit_resps(&inner, &mut pending_resps).await;
                     log::info!("peer 发送 CMPP_TERMINATE，正在拆除");
                     inner.peer_terminate_seen.store(true, Ordering::SeqCst);
                     inner.begin_closing(false);
@@ -2937,7 +3065,7 @@ async fn reader_task(
                     break 'outer Error::Terminated;
                 }
                 Pdu::TerminateResp => {
-                    flush_submit_resps(&inner, &mut pending_resps);
+                    flush_submit_resps(&inner, &mut pending_resps).await;
                     log::debug!("收到 TERMINATE_RESP seq_id={}", sequence_id);
                     let response_tx = {
                         let mut pending = inner.pending_terminate.lock().await;
@@ -2956,7 +3084,7 @@ async fn reader_task(
                     }
                 }
                 other => {
-                    flush_submit_resps(&inner, &mut pending_resps);
+                    flush_submit_resps(&inner, &mut pending_resps).await;
                     inner.unexpected_pdus.fetch_add(1, Ordering::Relaxed);
                     if let Some(suppressed) = take_unexpected_pdu_log_slot(&inner) {
                         log::warn!(
@@ -2970,7 +3098,7 @@ async fn reader_task(
         }
 
         // —— 缓冲耗尽：先落地累积的 SubmitResp，再阻塞等待 socket ——
-        flush_submit_resps(&inner, &mut pending_resps);
+        flush_submit_resps(&inner, &mut pending_resps).await;
         let bytes_read = tokio::select! {
             biased;
             _ = wait_until_closed(&mut phase_rx) => return,
@@ -2988,7 +3116,7 @@ async fn reader_task(
         };
         if bytes_read == 0 {
             log::info!("CMPP connection 已由 peer 关闭");
-            flush_submit_resps(&inner, &mut pending_resps);
+            flush_submit_resps(&inner, &mut pending_resps).await;
             // 保持 FramedRead 的 EOF 语义：残留的不完整帧会得到 “bytes
             // remaining on stream” 错误，而不是把截断帧当作正常 peer close。
             // 内层解码循环已消费全部完整帧，decode_eof 不可能再产出帧。
@@ -3011,9 +3139,33 @@ async fn reader_task(
 /// RespondedWhileWriting（事件立即发出，写完时移除条目）；Queued /
 /// AwaitingResponse 直接移除（Queued 命中意味着迟到响应抵消了排队中的
 /// 重传）；RespondedWhileWriting / 未知 seq 视为重复响应，仅 debug 日志。
-fn flush_submit_resps(inner: &Arc<Inner>, pending_resps: &mut Vec<(u32, [u8; 8], u8)>) {
+fn flush_submit_resps<'a>(
+    inner: &'a Arc<Inner>,
+    pending_resps: &'a mut Vec<(u32, [u8; 8], u8)>,
+) -> impl std::future::Future<Output = ()> + 'a {
+    // 常用路径在构造 future 前完成匹配和发布，仅容量不足时保存异步状态。
+    // guard 同步创建并移入 future，未被 poll 就取消也会计入尚未发布的响应。
+    let waiting = try_flush_submit_resps(inner, pending_resps);
+    async move {
+        if let Some((mut unpublished, start)) = waiting {
+            for &(sequence_id, msg_id, result) in pending_resps.iter().skip(start) {
+                let event = Event::SubmitResp { sequence_id, msg_id, result };
+                if let Err(event) = inner.try_emit_event(event, false) {
+                    let _ = inner.emit_reader_event(event).await;
+                }
+                unpublished.remaining -= 1;
+            }
+            pending_resps.clear();
+        }
+    }
+}
+
+fn try_flush_submit_resps<'a>(
+    inner: &'a Arc<Inner>,
+    pending_resps: &mut Vec<(u32, [u8; 8], u8)>,
+) -> Option<(UnpublishedResponses<'a>, usize)> {
     if pending_resps.is_empty() {
-        return;
+        return None;
     }
     let mut unknown: Vec<u32> = Vec::new();
     {
@@ -3046,8 +3198,13 @@ fn flush_submit_resps(inner: &Arc<Inner>, pending_resps: &mut Vec<(u32, [u8; 8],
         }
         pending_resps.truncate(retained);
     }
-    for &(sequence_id, msg_id, result) in pending_resps.iter() {
-        inner.submit_responses.fetch_add(1, Ordering::Relaxed);
+    inner
+        .submit_responses
+        .fetch_add(pending_resps.len() as u64, Ordering::Relaxed);
+    for sequence_id in unknown {
+        log::debug!("收到未知或重复 seq_id={} 的 SUBMIT_RESP", sequence_id);
+    }
+    for (index, &(sequence_id, msg_id, result)) in pending_resps.iter().enumerate() {
         if inner.event_overflowed.load(Ordering::Acquire) {
             log::debug!(
                 "event backlog 关闭期间收到 SUBMIT_RESP seq_id={}，仅完成协议状态迁移",
@@ -3055,17 +3212,17 @@ fn flush_submit_resps(inner: &Arc<Inner>, pending_resps: &mut Vec<(u32, [u8; 8],
             );
             inner.events_dropped.fetch_add(1, Ordering::Relaxed);
         } else {
-            let _ = inner.emit_event(Event::SubmitResp {
-                sequence_id,
-                msg_id,
-                result,
-            });
+            let event = Event::SubmitResp { sequence_id, msg_id, result };
+            if inner.try_emit_event(event, false).is_err() {
+                return Some((UnpublishedResponses {
+                    inner,
+                    remaining: pending_resps.len() - index,
+                }, index));
+            }
         }
     }
-    for sequence_id in unknown {
-        log::debug!("收到未知或重复 seq_id={} 的 SUBMIT_RESP", sequence_id);
-    }
     pending_resps.clear();
+    None
 }
 
 /// 在没有未完成 heartbeat 时周期性发送 ACTIVE_TEST。
@@ -3485,11 +3642,11 @@ mod performance_config_tests {
                 (SubmitAttemptKey { sequence_id: seq, submission_id: entry.submission_id, attempt: 2 }, entry.packet.clone())
             };
             let mut batch = vec![Outbound::submit(packet, key)];
-            flush_submit_resps(&conn.inner, &mut vec![(seq, [7; 8], 0)]);
+            flush_submit_resps(&conn.inner, &mut vec![(seq, [7; 8], 0)]).await;
             conn.inner.claim_submit_attempts(&mut batch);
             assert!(batch.is_empty(), "已响应的旧 attempt 必须从写批次剔除");
             conn.inner.complete_submit_attempts(&[key], Instant::now());
-            flush_submit_resps(&conn.inner, &mut vec![(seq, [7; 8], 0)]);
+            flush_submit_resps(&conn.inner, &mut vec![(seq, [7; 8], 0)]).await;
             assert!(!conn.inner.pending_submits.read().contains_key(&seq));
             assert_eq!(conn.metrics().submit_responses, 1);
             assert_eq!(conn.metrics().submits_in_flight, 0);

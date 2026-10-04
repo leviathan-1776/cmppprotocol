@@ -178,8 +178,8 @@ async fn responded_writer_close_case(reject_response_event: bool) {
             conn.inner.seal_event_admission();
         }
         // 走真实响应匹配路径；重复响应不得再次发布或计数。
-        flush_submit_resps(&conn.inner, &mut vec![(responded, [1; 8], 0)]);
-        flush_submit_resps(&conn.inner, &mut vec![(responded, [1; 8], 0)]);
+        flush_submit_resps(&conn.inner, &mut vec![(responded, [1; 8], 0)]).await;
+        flush_submit_resps(&conn.inner, &mut vec![(responded, [1; 8], 0)]).await;
         conn.inner.finish(None);
         let mut terminals = Vec::new();
         while let Some(event) = events.recv().await {
