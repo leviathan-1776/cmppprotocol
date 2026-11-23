@@ -30,9 +30,7 @@ fn sample_submit(dest_count: usize) -> Submit {
         valid_time: String::new(),
         at_time: String::new(),
         src_id: "10690001".into(),
-        dest_terminal_ids: (0..dest_count)
-            .map(|i| format!("1380000{i:04}"))
-            .collect(),
+        dest_terminal_ids: (0..dest_count).map(|i| format!("1380000{i:04}")).collect(),
         msg_content: vec![0x4f; 132],
     }
 }

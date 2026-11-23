@@ -32,8 +32,15 @@ rust-project.json
 ### pdf
 *.pdf
 
-### logs
-docs
-examples
-scripts
-tests
+### Local performance reports (keep contributor documentation visible)
+/docs/performance-data/
+/docs/performance-candidates/
+/docs/local-performance/
+/docs/performance-*.md
+/docs/*-optimization*.md
+/docs/isolated-loadtest.md
+/docs/code-analysis.md
+
+### Python caches
+__pycache__/
+*.py[cod]

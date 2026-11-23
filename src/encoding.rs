@@ -37,9 +37,8 @@ static UDH_REF_COUNTER: LazyLock<AtomicU32> = LazyLock::new(|| {
 
 /// 支持的 short message character set。
 ///
-/// encoder/splitter 支持 `Gbk`，但 [`choose_encoding`] 默认不会选择它
-/// （UCS2 可以安全 round-trip 所有 Unicode，并符合大多数 ISMG 对中文的预期）。
-/// 保留该选项是为了让调用方在 carrier 要求时显式选择 GB2312/GBK。
+/// [`try_encode_content`] 支持显式选择 `Gbk`；自动分片仅使用 ASCII 或 UTF-16BE。
+/// [`choose_encoding`] 对非 ASCII 内容选择 `Ucs2`，保留所有 Unicode 字符。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SmsEncoding {
     /// 7-bit ASCII，每个字符一个 byte（Msg_Fmt = 0）。
@@ -101,7 +100,7 @@ impl<'a> SubmitContentPlan<'a> {
             .ranges
             .get(index)
             .ok_or_else(|| Error::Config("SMS segment 序号越界".to_string()))?;
-        let encoded = encode_content(&self.content[range.clone()], self.encoding);
+        let encoded = try_encode_content(&self.content[range.clone()], self.encoding)?;
         if self.ranges.len() == 1 {
             return Ok(SmsSegment {
                 msg_fmt: self.encoding.msg_fmt(),
@@ -221,19 +220,42 @@ pub fn choose_encoding(content: &str) -> SmsEncoding {
 }
 
 /// 使用给定 charset encode 完整内容（不拆分）。
+///
+/// # Panics
+///
+/// 内容包含目标 charset 无法表示的字符时 panic；不可信输入请使用
+/// [`try_encode_content`]，避免静默截断或替换字符。
 pub fn encode_content(content: &str, enc: SmsEncoding) -> Vec<u8> {
+    try_encode_content(content, enc).expect("内容无法无损编码为指定字符集")
+}
+
+/// 使用给定 charset 无损编码完整内容（不拆分）。
+///
+/// # Errors
+///
+/// ASCII 模式遇到非 ASCII 字符，或 GBK 模式遇到不可编码字符时，
+/// 返回 [`Error::Config`]。`Ucs2` 沿用 UTF-16BE 编码并保留代理对。
+pub fn try_encode_content(content: &str, enc: SmsEncoding) -> Result<Vec<u8>> {
     match enc {
-        SmsEncoding::Ascii => content.chars().map(|c| c as u8).collect(),
+        SmsEncoding::Ascii => {
+            if !content.is_ascii() {
+                return Err(Error::Config("ASCII 编码仅接受 ASCII 字符".into()));
+            }
+            Ok(content.as_bytes().to_vec())
+        }
         SmsEncoding::Ucs2 => {
             let mut out = Vec::with_capacity(content.len().saturating_mul(2));
             for unit in content.encode_utf16() {
                 out.extend_from_slice(&unit.to_be_bytes());
             }
-            out
+            Ok(out)
         }
         SmsEncoding::Gbk => {
-            let (encoded, _, _) = GBK.encode(content);
-            encoded.into_owned()
+            let (encoded, _, had_errors) = GBK.encode(content);
+            if had_errors {
+                return Err(Error::Config("内容包含 GBK 无法表示的字符".into()));
+            }
+            Ok(encoded.into_owned())
         }
     }
 }
@@ -294,54 +316,5 @@ pub fn split_content(content: &str) -> Vec<SmsSegment> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ascii_single_segment() {
-        let segs = split_content("hello world");
-        assert_eq!(segs.len(), 1);
-        assert_eq!(segs[0].msg_fmt, MSG_FMT_ASCII);
-        assert_eq!(segs[0].tp_udhi, 0);
-        assert_eq!(segs[0].content, b"hello world");
-    }
-
-    #[test]
-    fn chinese_single_segment_ucs2() {
-        let segs = split_content("你好");
-        assert_eq!(segs.len(), 1);
-        assert_eq!(segs[0].msg_fmt, MSG_FMT_UCS2);
-        assert_eq!(segs[0].content, vec![0x4f, 0x60, 0x59, 0x7d]);
-    }
-
-    #[test]
-    fn long_chinese_splits_with_udh() {
-        // 71 个中文字符 => 142 UCS2 bytes => 必须拆分（单条上限为 70 个字符）。
-        let content: String = "中".repeat(71);
-        let segs = split_content(&content);
-        assert!(segs.len() >= 2);
-        let total = segs[0].pk_total;
-        for (i, seg) in segs.iter().enumerate() {
-            assert_eq!(seg.tp_udhi, 1);
-            assert_eq!(seg.pk_total, total);
-            assert_eq!(seg.pk_number as usize, i + 1);
-            // 存在 UDH header，且 payload 在限制范围内。
-            assert_eq!(&seg.content[0..3], &[0x05, 0x00, 0x03]);
-            assert!(seg.content.len() <= SINGLE_MAX_BYTES);
-        }
-    }
-
-    #[test]
-    fn surrogate_pair_not_split() {
-        // Emoji 是 non-BMP 字符（surrogate pair，在 UCS2 中为 4 bytes）。重复足够多次以触发拆分，
-        // 并确保每个 segment 的 payload 保持 4-byte 对齐。
-        let content: String = "\u{1F600}".repeat(40);
-        let segs = split_content(&content);
-        assert!(segs.len() >= 2);
-        for seg in &segs {
-            // payload（content 减去 6-byte UDH）必须是 4 bytes 的倍数
-            let payload = seg.content.len() - 6;
-            assert_eq!(payload % 4, 0);
-        }
-    }
-}
+#[path = "encoding_tests.rs"]
+mod tests;

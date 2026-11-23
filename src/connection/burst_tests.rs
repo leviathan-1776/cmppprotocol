@@ -58,11 +58,13 @@ async fn queued_gate_and_depth(drop_consumer: bool) {
         })
         .unwrap();
         drop(tx);
+        let counters = Arc::new(event_spool::EventCounters::default());
         let mut dispatcher = Box::pin(event_dispatcher_task(
             rx,
             public_tx,
-            Weak::new(),
+            counters.clone(),
             Duration::from_millis(100),
+            || {},
         ));
         std::future::poll_fn(|cx| {
             assert!(dispatcher.as_mut().poll(cx).is_pending());
@@ -103,6 +105,7 @@ async fn queued_gate_and_depth(drop_consumer: bool) {
         }
         assert_eq!(depth.current.load(Ordering::SeqCst), 0);
         assert_eq!(depth.peak.load(Ordering::Relaxed), 97);
+        assert_eq!(counters.dropped(), if drop_consumer { 96 } else { 1 });
     })
     .await
     .expect("dispatcher gate/depth test timed out");
@@ -130,26 +133,7 @@ async fn responded_writer_close_case(reject_response_event: bool) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let server = tokio::spawn(async move {
-            let (stream, _) = listener.accept().await.unwrap();
-            let (read, mut write) = stream.into_split();
-            let mut frames = FramedRead::new(read, CmppFrameCodec);
-            let login = frames.next().await.unwrap().unwrap();
-            let Pdu::Connect(connect) = login.pdu else {
-                panic!("期望 CONNECT")
-            };
-            let response = Pdu::ConnectResp(crate::pdu::ConnectResp {
-                status: 0,
-                authenticator_ismg: compute_authenticator_ismg(
-                    0,
-                    &connect.authenticator_source,
-                    "secret",
-                ),
-                version: crate::CMPP_VERSION_20,
-            });
-            write
-                .write_all(&response.encode(login.sequence_id))
-                .await
-                .unwrap();
+            let (mut frames, _write) = test_support::accept_login(&listener).await;
             while let Some(Ok(_)) = frames.next().await {}
         });
         let conn = CmppConnection::connect(CmppConfig {
@@ -199,15 +183,7 @@ async fn responded_writer_close_case(reject_response_event: bool) {
             "已由响应路径接管的请求不能追加关闭终态"
         );
         assert!(conn.inner.pending_submits.read().is_empty());
-        assert!(
-            conn.inner
-                .sequence_registry
-                .state
-                .lock()
-                .unwrap()
-                .reserved
-                .is_empty()
-        );
+        assert_eq!(conn.inner.sequence_registry.reserved_count(), 0);
         assert_eq!(conn.metrics().submits_in_flight, 0);
         assert_eq!(conn.metrics().submit_responses, 1);
         assert_eq!(

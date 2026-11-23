@@ -1,0 +1,113 @@
+name: Rust CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: 检查格式
+        if: runner.os == 'Linux'
+        run: cargo fmt --all -- --check
+      - name: 检查库的最小依赖特性
+        run: cargo check --locked --lib
+      - name: 静态检查所有目标
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: 运行现有测试
+        run: cargo test --locked
+      - name: 检查文档链接
+        run: cargo rustdoc --locked --lib -- -D rustdoc::broken_intra_doc_links
+
+  msrv:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.85.0'
+      - name: 验证最低支持版本
+        run: cargo check --locked --lib
+
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+      - name: 安装固定版本覆盖率工具
+        run: cargo install cargo-llvm-cov --version 0.9.2 --locked
+      - name: 生成按源文件统计的覆盖率报告
+        run: cargo llvm-cov --locked --lib --tests --html --ignore-filename-regex '(^|/)(tests|examples|benches)/|_tests\.rs$|/test_support\.rs$'
+      - name: 导出覆盖率摘要和 LCOV
+        run: |
+          cargo llvm-cov report --ignore-filename-regex '(^|/)(tests|examples|benches)/|_tests\.rs$|/test_support\.rs$'
+          cargo llvm-cov report --lcov --output-path target/llvm-cov/lcov.info --ignore-filename-regex '(^|/)(tests|examples|benches)/|_tests\.rs$|/test_support\.rs$'
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: source-coverage
+          path: target/llvm-cov
+          if-no-files-found: error
+          retention-days: 14
+
+  api:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # 配对固定工具与 rustdoc 格式，独立于库的 MSRV。
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.99.0'
+      - run: cargo install cargo-semver-checks --version 0.51.0 --locked
+      - name: 对照 PR 基线检查公开 API
+        env:
+          API_BASELINE: ${{ github.event.pull_request.base.sha }}
+        run: cargo semver-checks --baseline-rev "$API_BASELINE"
+
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: 打包并验证可独立构建
+        run: cargo package --locked
+      - name: 从发布包运行测试
+        run: |
+          package_dir=$(python3 -c 'import tomllib; p=tomllib.load(open("Cargo.toml", "rb"))["package"]; print("target/package/"+p["name"]+"-"+p["version"])')
+          cargo check --all-targets --locked --manifest-path "$package_dir/Cargo.toml"
+          cargo test --locked --manifest-path "$package_dir/Cargo.toml"

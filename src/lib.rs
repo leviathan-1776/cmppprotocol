@@ -14,54 +14,10 @@
 //!
 //! ## 快速开始
 //!
-//! ```no_run
-//! use cmppprotocol::{CmppConnection, CmppConfig, CmppProtocolParams, Event, SubmitOptions};
-//!
-//! # async fn run() -> cmppprotocol::Result<()> {
-//! let config = CmppConfig {
-//!     host: "127.0.0.1".into(),
-//!     port: 7890,
-//!     account: "901234".into(),
-//!     password: "secret".into(),
-//!     version: cmppprotocol::CMPP_VERSION_20,
-//!     protocol_params: CmppProtocolParams::default(),
-//! };
-//!
-//! let conn = CmppConnection::connect(config).await?;
-//!
-//! // 消费所有 async events（responses、reports、disconnect）。
-//! let mut events = conn.take_events().await.expect("events 首次可用");
-//! tokio::spawn(async move {
-//!     while let Some(event) = events.recv().await {
-//!         match event {
-//!             Event::SubmitResp { sequence_id, msg_id, result } => {
-//!                 println!("响应 seq={} msg_id={} result={}", sequence_id, Event::msg_id_hex(&msg_id), result);
-//!             }
-//!             Event::Deliver(deliver) => {
-//!                 if let Some(report) = deliver.report() {
-//!                     println!("报告 {} -> {}", report.msg_id_hex(), report.stat);
-//!                 }
-//!             }
-//!             Event::SubmitTimeout { sequence_id, attempts } => {
-//!                 println!("超时 seq={}（已尝试 {} 次）", sequence_id, attempts)
-//!             }
-//!             Event::SubmitDropped { sequence_id } => {
-//!                 println!("连接断开，未收到响应 seq={}", sequence_id)
-//!             }
-//!             Event::Disconnected(e) => { println!("连接已断开: {}", e); break; }
-//!         }
-//!     }
-//! });
-//!
-//! // submit() 是 non-blocking：它返回各 segment 的 sequence id。
-//! let opts = SubmitOptions::new("SVC", "901234", "10690001", "13800138000");
-//! let seq_ids = conn.submit(&opts, "Hello World", None).await?;
-//! println!("已提交 {} 个分片: {:?}", seq_ids.len(), seq_ids);
-//!
-//! conn.close().await;
-//! # Ok(())
-//! # }
-//! ```
+//! 完整示例与 `examples/send_sms.rs` 共用源文件，并作为文档示例编译。
+//! 它先启动事件消费，等待各分片提交终态，再关闭连接并等待事件排空。
+//! SUBMIT_RESP 表示网关提交响应；短信送达状态仍由 DELIVER 报告表示。
+#![doc = concat!("```no_run\n", include_str!("../examples/send_sms.rs"), "\n```")]
 
 mod codec;
 mod config;
@@ -75,7 +31,7 @@ pub mod submit;
 
 pub use codec::CmppFrameCodec;
 pub use config::{CmppConfig, CmppProtocolParams};
-pub use connection::{CmppConnection, ConnectionMetrics, Event};
+pub use connection::{CloseError, CmppConnection, ConnectionMetrics, Event};
 pub use encoding::decode_msg_content;
 pub use error::{Error, Result};
 pub use pdu::{

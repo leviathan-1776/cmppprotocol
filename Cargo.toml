@@ -6,6 +6,9 @@ rust-version = "1.85"
 description = "CMPP 2.0 client protocol library"
 license = "MIT"
 readme = "README.md"
+repository = "https://github.com/leviathan-1776/cmppprotocol"
+documentation = "https://docs.rs/cmppprotocol"
+include = ["src/**", "tests/**", "benches/**", "examples/send_sms.rs", "examples/support/allocation_meter.rs", "Cargo.toml", "Cargo.lock", "README.md", "LICENSE", "CONTRIBUTING.md", "CHANGELOG.md", "docs/architecture.md", "docs/releasing.md"]
 keywords = ["cmpp", "sms", "protocol", "tokio", "codec"]
 categories = ["network-programming", "asynchronous"]
 
@@ -18,12 +21,13 @@ md-5 = "0.11"
 parking_lot = "0.12"
 socket2 = "0.6"
 thiserror = "2"
-tokio = { version = "1.53", features = ["full"] }
+tokio = { version = "1.53", features = ["rt", "net", "io-util", "sync", "time", "macros"] }
 tokio-util = { version = "0.7", features = ["codec"] }
 tokio-stream = "0.1"
 
 [dev-dependencies]
 criterion = "0.5"
+tokio = { version = "1.53", features = ["rt-multi-thread", "process", "io-std"] }
 
 [[bench]]
 name = "protocol"

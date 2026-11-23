@@ -32,14 +32,14 @@ impl Frame {
     ///
     /// # Panics
     ///
-    /// PDU 包含无法由 CMPP 2.0 长度字段表示的值时 panic。需要处理不可信
+    /// PDU 的定长文本字段或长度字段不符合 CMPP 2.0 编码要求时 panic。需要处理不可信
     /// PDU 时，请使用 [`Self::try_encode`]。
     pub fn encode(&self) -> Bytes {
         self.try_encode()
             .expect("PDU 无法编码为合法的 CMPP 2.0 frame")
     }
 
-    /// 将当前 frame 序列化为 bytes，并校验 CMPP 2.0 长度字段。
+    /// 将当前 frame 序列化为 bytes，并校验 CMPP 2.0 定长文本字段和长度字段。
     pub fn try_encode(&self) -> Result<Bytes> {
         self.pdu.try_encode(self.sequence_id)
     }
@@ -95,7 +95,7 @@ impl Pdu {
     ///
     /// # Panics
     ///
-    /// PDU 包含无法由 CMPP 2.0 长度字段表示的值时 panic。需要处理不可信
+    /// PDU 的定长文本字段或长度字段不符合 CMPP 2.0 编码要求时 panic。需要处理不可信
     /// PDU 时，请使用 [`Self::try_encode`]。
     pub fn encode(&self, sequence_id: u32) -> Bytes {
         self.try_encode(sequence_id)
@@ -103,7 +103,7 @@ impl Pdu {
     }
 
     /// 使用给定 sequence id 序列化当前 PDU（header + body），并校验
-    /// CMPP 2.0 长度字段。
+    /// CMPP 2.0 定长文本字段和长度字段。
     pub fn try_encode(&self, sequence_id: u32) -> Result<Bytes> {
         self.validate_encode()?;
         let mut out = BytesMut::with_capacity(CMPP_HEADER_LENGTH + self.body_len_hint());
@@ -138,6 +138,7 @@ impl Pdu {
 
     fn validate_encode(&self) -> Result<()> {
         match self {
+            Pdu::Connect(p) => validate_octet_str(&p.source_addr, 6, "CONNECT Source_Addr"),
             Pdu::Submit(p) => p.validate_encode(),
             Pdu::Deliver(p) => p.validate_encode(),
             _ => Ok(()),
@@ -385,7 +386,7 @@ impl Submit {
         Ok(out.freeze())
     }
 
-    fn validate_encode(&self) -> Result<()> {
+    pub(crate) fn validate_encode(&self) -> Result<()> {
         if self.dest_terminal_ids.len() > u8::MAX as usize {
             return Err(Error::Config("SUBMIT destination 数量超过 255".to_string()));
         }
@@ -393,6 +394,21 @@ impl Submit {
             return Err(Error::Config(
                 "SUBMIT Msg_Content 长度超过 255 bytes".to_string(),
             ));
+        }
+        for (value, length, field) in [
+            (&self.service_id, 10, "SUBMIT Service_Id"),
+            (&self.fee_terminal_id, 21, "SUBMIT Fee_terminal_Id"),
+            (&self.msg_src, 6, "SUBMIT Msg_src"),
+            (&self.fee_type, 2, "SUBMIT FeeType"),
+            (&self.fee_code, 6, "SUBMIT FeeCode"),
+            (&self.valid_time, 17, "SUBMIT ValId_Time"),
+            (&self.at_time, 17, "SUBMIT At_Time"),
+            (&self.src_id, 21, "SUBMIT Src_Id"),
+        ] {
+            validate_octet_str(value, length, field)?;
+        }
+        for destination in &self.dest_terminal_ids {
+            validate_octet_str(destination, 21, "SUBMIT Dest_Terminal_Id")?;
         }
         Ok(())
     }
@@ -560,6 +576,9 @@ impl Deliver {
                 "DELIVER Msg_Content 长度超过 255 bytes".to_string(),
             ));
         }
+        validate_octet_str(&self.dest_id, 21, "DELIVER Dest_Id")?;
+        validate_octet_str(&self.service_id, 10, "DELIVER Service_Id")?;
+        validate_octet_str(&self.src_terminal_id, 21, "DELIVER Src_terminal_Id")?;
         Ok(())
     }
 
@@ -690,14 +709,27 @@ pub(crate) fn msg_id_hex(msg_id: &[u8; 8]) -> String {
 
 // ---- 小型 binary helpers ----
 
-/// 将 `s` 写入 fixed-width octet string 字段，不足补零，超出截断。
+/// 校验定长文本字段，避免截断路由信息或写入无法正确解释的字符。
+fn validate_octet_str(value: &str, length: usize, field: &str) -> Result<()> {
+    if value.len() > length {
+        return Err(Error::Config(format!(
+            "{field} 长度不能超过 {length} bytes"
+        )));
+    }
+    if !value.is_ascii() || value.as_bytes().contains(&0) {
+        return Err(Error::Config(format!(
+            "{field} 必须为 ASCII 且不能包含 NUL"
+        )));
+    }
+    Ok(())
+}
+
+/// 将已校验的 `s` 写入 fixed-width octet string 字段，不足补零。
 fn put_octet_str(buf: &mut BytesMut, s: &str, len: usize) {
     let bytes = s.as_bytes();
-    let n = bytes.len().min(len);
-    buf.put_slice(&bytes[..n]);
-    for _ in n..len {
-        buf.put_u8(0);
-    }
+    let padding = len.checked_sub(bytes.len()).expect("定长字段长度已校验");
+    buf.put_slice(bytes);
+    buf.put_bytes(0, padding);
 }
 
 /// 读取 fixed-width octet string，并去掉末尾的 NUL 和空格。
@@ -777,154 +809,5 @@ impl<'a> BodyReader<'a> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn round_trip(pdu: Pdu, seq: u32) -> Pdu {
-        let bytes = pdu.encode(seq);
-        let total = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
-        assert_eq!(total, bytes.len());
-        let header = CmppHeader {
-            total_length: total as u32,
-            command_id: u32::from_be_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]),
-            sequence_id: u32::from_be_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]),
-        };
-        assert_eq!(header.sequence_id, seq);
-        Pdu::decode(header, &bytes[CMPP_HEADER_LENGTH..]).unwrap()
-    }
-
-    #[test]
-    fn connect_round_trip() {
-        let c = Connect::new("901234", "secret", 0x20);
-        let decoded = round_trip(Pdu::Connect(c.clone()), 1);
-        assert_eq!(decoded, Pdu::Connect(c));
-    }
-
-    #[test]
-    fn connect_resp_round_trip() {
-        let r = ConnectResp {
-            status: 0,
-            authenticator_ismg: [7u8; 16],
-            version: 0x20,
-        };
-        assert_eq!(
-            round_trip(Pdu::ConnectResp(r.clone()), 2),
-            Pdu::ConnectResp(r)
-        );
-    }
-
-    #[test]
-    fn submit_round_trip_multi_dest() {
-        let s = Submit {
-            msg_id: [0u8; 8],
-            pk_total: 1,
-            pk_number: 1,
-            registered_delivery: 1,
-            msg_level: 0,
-            service_id: "SVC".into(),
-            fee_user_type: 2,
-            fee_terminal_id: String::new(),
-            tp_pid: 0,
-            tp_udhi: 0,
-            msg_fmt: 8,
-            msg_src: "901234".into(),
-            fee_type: "01".into(),
-            fee_code: "000000".into(),
-            valid_time: String::new(),
-            at_time: String::new(),
-            src_id: "10690001".into(),
-            dest_terminal_ids: vec!["13800138000".into(), "13800138001".into()],
-            msg_content: vec![0x4f, 0x60],
-        };
-        assert_eq!(
-            round_trip(Pdu::Submit(Box::new(s.clone())), 3),
-            Pdu::Submit(Box::new(s))
-        );
-    }
-
-    #[test]
-    fn submit_resp_round_trip() {
-        let r = SubmitResp {
-            msg_id: [1, 2, 3, 4, 5, 6, 7, 8],
-            result: 0,
-        };
-        assert_eq!(
-            round_trip(Pdu::SubmitResp(r.clone()), 4),
-            Pdu::SubmitResp(r)
-        );
-    }
-
-    #[test]
-    fn deliver_report_parse() {
-        let mut content = Vec::new();
-        content.extend_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]); // msg_id
-        content.extend_from_slice(b"DELIVRD"); // 7
-        content.extend_from_slice(b"2406061200"); // submit 10
-        content.extend_from_slice(b"2406061201"); // done 10
-        let mut dest = b"13800138000".to_vec();
-        dest.resize(21, 0);
-        content.extend_from_slice(&dest); // 21
-        content.extend_from_slice(&42u32.to_be_bytes()); // seq 4
-
-        let d = Deliver {
-            msg_id: [0u8; 8],
-            dest_id: "10690001".into(),
-            service_id: "SVC".into(),
-            tp_pid: 0,
-            tp_udhi: 0,
-            msg_fmt: 0,
-            src_terminal_id: "13800138000".into(),
-            registered_delivery: 1,
-            msg_content: content,
-        };
-        let report = d.report().expect("应能解析 report");
-        assert_eq!(report.msg_id, [1, 2, 3, 4, 5, 6, 7, 8]);
-        assert_eq!(report.stat, "DELIVRD");
-        assert_eq!(report.dest_terminal_id, "13800138000");
-        assert_eq!(report.smsc_sequence, 42);
-
-        let rt = round_trip(Pdu::Deliver(d.clone()), 5);
-        assert_eq!(rt, Pdu::Deliver(d));
-    }
-
-    #[test]
-    fn empty_body_pdus_round_trip() {
-        assert_eq!(round_trip(Pdu::ActiveTest, 6), Pdu::ActiveTest);
-        assert_eq!(round_trip(Pdu::ActiveTestResp, 7), Pdu::ActiveTestResp);
-        assert_eq!(round_trip(Pdu::Terminate, 8), Pdu::Terminate);
-        assert_eq!(round_trip(Pdu::TerminateResp, 9), Pdu::TerminateResp);
-    }
-
-    #[test]
-    fn authenticator_ismg_matches_known_formula() {
-        let src = compute_authenticator_source("901234", "secret", 123456789);
-        let ismg = compute_authenticator_ismg(0, &src, "secret");
-        // 独立重新计算，确保结果确定。
-        let ismg2 = compute_authenticator_ismg(0, &src, "secret");
-        assert_eq!(ismg, ismg2);
-    }
-
-    #[test]
-    fn decode_rejects_short_body() {
-        let err = SubmitResp::decode(&[0u8; 3]);
-        assert!(err.is_err());
-    }
-
-    #[test]
-    fn message_id_hex_preserves_all_bytes_and_leading_zeroes() {
-        for byte in 0..=u8::MAX {
-            let id = [0, byte, 15, 16, 127, 128, 254, 255];
-            let expected = format!("00{byte:02x}0f107f80feff");
-            assert_eq!(crate::Event::msg_id_hex(&id), expected);
-            let report = DeliverReport {
-                msg_id: id,
-                stat: String::new(),
-                submit_time: String::new(),
-                done_time: String::new(),
-                dest_terminal_id: String::new(),
-                smsc_sequence: 0,
-            };
-            assert_eq!(report.msg_id_hex(), expected);
-        }
-    }
-}
+#[path = "pdu_tests.rs"]
+mod tests;

@@ -119,8 +119,8 @@ impl SubmitOptions {
     ///
     /// # Panics
     ///
-    /// destination 数量或长短信 segment 数量超过 CMPP 2.0 的 8-bit 字段
-    /// 表示范围时 panic。需要处理不可信输入时，请使用 [`Self::try_build_submits`]。
+    /// 定长文本字段无效，或 destination 数量、长短信 segment 数量超过 CMPP 2.0
+    /// 的 8-bit 字段表示范围时 panic。需要处理不可信输入时，请使用 [`Self::try_build_submits`]。
     pub fn build_submits(&self, content: &str) -> Vec<Submit> {
         self.try_build_submits(content)
             .expect("无法构造合法的 CMPP 2.0 SUBMIT")
@@ -130,17 +130,21 @@ impl SubmitOptions {
     ///
     /// # Errors
     ///
-    /// destination 数量或长短信 segment 数量超过 CMPP 2.0 的 8-bit 字段
-    /// 表示范围时返回 [`Error::Config`]。
+    /// 定长文本字段超长、包含非 ASCII 或 NUL，或 destination 数量、长短信
+    /// segment 数量超过 CMPP 2.0 的 8-bit 字段表示范围时返回 [`Error::Config`]。
     pub fn try_build_submits(&self, content: &str) -> Result<Vec<Submit>> {
         if self.dest_terminal_ids.len() > u8::MAX as usize {
             return Err(Error::Config("SUBMIT destination 数量超过 255".to_string()));
         }
 
-        Ok(try_split_content(content)?
+        try_split_content(content)?
             .into_iter()
-            .map(|seg| self.build_submit_from_segment(seg))
-            .collect())
+            .map(|seg| {
+                let submit = self.build_submit_from_segment(seg);
+                submit.validate_encode()?;
+                Ok(submit)
+            })
+            .collect()
     }
 
     pub(crate) fn build_submit_from_segment(&self, seg: SmsSegment) -> Submit {
@@ -180,45 +184,23 @@ impl SubmitOptions {
 
     /// 构造恰好一个 non-concatenated SUBMIT PDU。
     ///
-    /// 当内容无法放入单个 CMPP SUBMIT 时返回 `None`。
+    /// 当配置无效或内容无法放入单个 CMPP SUBMIT 时返回 `None`。
+    /// 需要区分两者时使用 [`Self::try_build_short_submit`]。
     pub fn build_short_submit(&self, content: &str) -> Option<Submit> {
-        let mut submits = self.try_build_submits(content).ok()?;
+        self.try_build_short_submit(content).ok().flatten()
+    }
+
+    /// 构造一个短短信 PDU；需分片时返回 `Ok(None)`，配置或编码无效时保留错误。
+    pub fn try_build_short_submit(&self, content: &str) -> Result<Option<Submit>> {
+        let mut submits = self.try_build_submits(content)?;
         if submits.len() == 1 && submits[0].tp_udhi == 0 {
-            Some(submits.remove(0))
+            Ok(Some(submits.remove(0)))
         } else {
-            None
+            Ok(None)
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn short_ascii_is_single_segment() {
-        let opts = SubmitOptions::new("SVC", "901234", "10690001", "13800138000");
-        let submits = opts.build_submits("hello");
-        assert_eq!(submits.len(), 1);
-        assert_eq!(submits[0].pk_total, 1);
-        assert_eq!(submits[0].tp_udhi, 0);
-        assert_eq!(submits[0].registered_delivery, 1);
-        assert_eq!(
-            submits[0].dest_terminal_ids,
-            vec!["13800138000".to_string()]
-        );
-    }
-
-    #[test]
-    fn long_chinese_splits() {
-        let opts = SubmitOptions::new("SVC", "901234", "10690001", "13800138000");
-        let content: String = "中".repeat(100);
-        let submits = opts.build_submits(&content);
-        assert!(submits.len() >= 2);
-        for (i, s) in submits.iter().enumerate() {
-            assert_eq!(s.tp_udhi, 1);
-            assert_eq!(s.pk_number as usize, i + 1);
-            assert_eq!(s.pk_total as usize, submits.len());
-        }
-    }
-}
+#[path = "submit_tests.rs"]
+mod tests;

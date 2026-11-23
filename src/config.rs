@@ -111,7 +111,9 @@ impl CmppProtocolParams {
 }
 
 /// CMPP connection 配置。
-#[derive(Debug, Clone)]
+///
+/// `Debug` 输出会隐藏 password。
+#[derive(Clone)]
 pub struct CmppConfig {
     /// Server 地址。
     pub host: String,
@@ -127,7 +129,39 @@ pub struct CmppConfig {
     pub protocol_params: CmppProtocolParams,
 }
 
+impl std::fmt::Debug for CmppConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CmppConfig")
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("account", &self.account)
+            .field("password", &"<redacted>")
+            .field("version", &self.version)
+            .field("protocol_params", &self.protocol_params)
+            .finish()
+    }
+}
+
 impl CmppConfig {
+    /// 创建 CMPP 2.0 配置，协议参数采用 [`CmppProtocolParams::default`]。
+    ///
+    /// 端口使用 `u16`；账号等字段仍在连接前统一校验。
+    pub fn new(
+        host: impl Into<String>,
+        port: u16,
+        account: impl Into<String>,
+        password: impl Into<String>,
+    ) -> Self {
+        Self {
+            host: host.into(),
+            port: i32::from(port),
+            account: account.into(),
+            password: password.into(),
+            version: crate::types::CMPP_VERSION_20,
+            protocol_params: CmppProtocolParams::default(),
+        }
+    }
+
     /// 校验配置是否合法。
     pub(crate) fn validate(&self) -> Result<(), String> {
         if self.host.is_empty() {
@@ -142,6 +176,9 @@ impl CmppConfig {
         if self.account.len() > 6 {
             return Err("account 长度不能超过 6 bytes".to_string());
         }
+        if !self.account.is_ascii() || self.account.as_bytes().contains(&0) {
+            return Err("account 必须为 ASCII 且不能包含 NUL".to_string());
+        }
         if self.password.is_empty() {
             return Err("password 不能为空".to_string());
         }
@@ -154,64 +191,5 @@ impl CmppConfig {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tuning_limits_reject_invalid_values_before_connect() {
-        let defaults = CmppProtocolParams::default();
-        assert!(defaults.validate().is_ok());
-        for params in [
-            CmppProtocolParams {
-                event_spool_capacity: 0,
-                ..defaults.clone()
-            },
-            CmppProtocolParams {
-                event_spool_capacity: MAX_WINDOW_SIZE + 1,
-                ..defaults.clone()
-            },
-            CmppProtocolParams {
-                write_batch_max_frames: 0,
-                ..defaults.clone()
-            },
-            CmppProtocolParams {
-                write_batch_max_frames: MAX_WINDOW_SIZE + 1,
-                ..defaults.clone()
-            },
-            CmppProtocolParams {
-                write_batch_max_bytes: 0,
-                ..defaults.clone()
-            },
-            CmppProtocolParams {
-                event_backpressure_timeout_ms: 0,
-                ..defaults.clone()
-            },
-            CmppProtocolParams {
-                tcp_keepalive_secs: Some(0),
-                ..defaults.clone()
-            },
-            CmppProtocolParams {
-                tcp_keepalive_secs: Some(u64::MAX),
-                ..defaults.clone()
-            },
-            CmppProtocolParams {
-                tcp_keepalive_interval_secs: 0,
-                ..defaults.clone()
-            },
-        ] {
-            assert!(params.validate().is_err(), "配置应被拒绝: {:?}", params);
-        }
-        assert!(
-            CmppProtocolParams {
-                tcp_keepalive_secs: None,
-                tcp_keepalive_interval_secs: 0,
-                event_spool_capacity: 1,
-                write_batch_max_frames: 1,
-                write_batch_max_bytes: 1,
-                ..defaults
-            }
-            .validate()
-            .is_ok()
-        );
-    }
-}
+#[path = "config_tests.rs"]
+mod tests;
