@@ -221,13 +221,12 @@ pub struct Connect {
 impl Connect {
     /// 计算 authenticator，并基于给定 credentials 构造 CONNECT。
     pub fn new(source_addr: &str, shared_secret: &str, version: u8) -> Connect {
-        use chrono::{Datelike, Timelike, Utc};
-        let now = Utc::now();
-        let timestamp = now.month() * 100_000_000
-            + now.day() * 1_000_000
-            + now.hour() * 10_000
-            + now.minute() * 100
-            + now.second();
+        let now = jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::UTC);
+        let timestamp = now.month() as u32 * 100_000_000
+            + now.day() as u32 * 1_000_000
+            + now.hour() as u32 * 10_000
+            + now.minute() as u32 * 100
+            + now.second() as u32;
         let authenticator_source =
             compute_authenticator_source(source_addr, shared_secret, timestamp);
         Connect {
