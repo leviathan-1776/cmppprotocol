@@ -1,11 +1,6 @@
 use super::*;
 
-fn acquire(
-    pool: &Arc<UdhReferencePool>,
-    ids: &[usize],
-    preferred: u8,
-    now: Instant,
-) -> Arc<UdhReferenceLease> {
+fn acquire(pool: &Arc<UdhReferencePool>, ids: &[usize], preferred: u8, now: Instant) -> Arc<UdhReferenceLease> {
     pool.try_acquire_at(ids.into(), preferred, Duration::from_secs(10), now)
         .unwrap()
 }
@@ -45,14 +40,8 @@ fn exposed_lease_is_reusable_exactly_at_cooldown_deadline() {
     let lease = acquire(&pool, &[0], 5, now);
     lease.mark_exposed();
     release(lease, now);
-    assert_eq!(
-        acquire(&pool, &[0], 5, now + Duration::from_secs(9)).reference(),
-        6
-    );
-    assert_eq!(
-        acquire(&pool, &[0], 5, now + Duration::from_secs(10)).reference(),
-        5
-    );
+    assert_eq!(acquire(&pool, &[0], 5, now + Duration::from_secs(9)).reference(), 6);
+    assert_eq!(acquire(&pool, &[0], 5, now + Duration::from_secs(10)).reference(), 5);
 }
 
 #[test]
@@ -72,9 +61,7 @@ fn overlapping_domains_share_only_available_references() {
 fn exhausted_domain_recovers_when_unexposed_leases_are_dropped() {
     let pool = Arc::new(UdhReferencePool::new());
     let now = Instant::now();
-    let leases: Vec<_> = (0..=u8::MAX)
-        .map(|_| acquire(&pool, &[0], 0, now))
-        .collect();
+    let leases: Vec<_> = (0..=u8::MAX).map(|_| acquire(&pool, &[0], 0, now)).collect();
     assert!(
         pool.try_acquire_at(vec![0].into_boxed_slice(), 0, Duration::ZERO, now)
             .is_none()

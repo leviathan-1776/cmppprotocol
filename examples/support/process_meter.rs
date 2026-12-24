@@ -19,11 +19,7 @@ pub fn system_cpu() -> (u64, u64) {
     unsafe extern "system" {
         fn GetSystemTimes(idle: *mut FileTime, kernel: *mut FileTime, user: *mut FileTime) -> i32;
     }
-    let (mut idle, mut kernel, mut user) = (
-        FileTime::default(),
-        FileTime::default(),
-        FileTime::default(),
-    );
+    let (mut idle, mut kernel, mut user) = (FileTime::default(), FileTime::default(), FileTime::default());
     // SAFETY: 输出结构按 Win32 ABI 布局，三个指针均有效且可写。
     unsafe {
         assert_ne!(

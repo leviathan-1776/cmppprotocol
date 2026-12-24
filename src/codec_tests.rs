@@ -33,26 +33,16 @@ fn waits_for_partial_frame() {
     assert!(codec.decode(&mut partial).unwrap().is_none());
     // 现在追加剩余内容。
     partial.unsplit(last);
-    assert_eq!(
-        codec.decode(&mut partial).unwrap().unwrap(),
-        Frame::new(1, pdu)
-    );
+    assert_eq!(codec.decode(&mut partial).unwrap().unwrap(), Frame::new(1, pdu));
 }
 
 #[test]
 fn decodes_two_concatenated_frames() {
     let mut codec = CmppFrameCodec;
     let mut buf = BytesMut::new();
-    codec
-        .encode(Frame::new(1, Pdu::ActiveTest), &mut buf)
-        .unwrap();
-    codec
-        .encode(Frame::new(2, Pdu::ActiveTestResp), &mut buf)
-        .unwrap();
-    assert_eq!(
-        codec.decode(&mut buf).unwrap().unwrap(),
-        Frame::new(1, Pdu::ActiveTest)
-    );
+    codec.encode(Frame::new(1, Pdu::ActiveTest), &mut buf).unwrap();
+    codec.encode(Frame::new(2, Pdu::ActiveTestResp), &mut buf).unwrap();
+    assert_eq!(codec.decode(&mut buf).unwrap().unwrap(), Frame::new(1, Pdu::ActiveTest));
     assert_eq!(
         codec.decode(&mut buf).unwrap().unwrap(),
         Frame::new(2, Pdu::ActiveTestResp)

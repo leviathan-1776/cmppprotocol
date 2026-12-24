@@ -3,4 +3,10 @@
 .DS_Store
 debug/
 target/
-docs/
+**/*.rs.bk
+*.pdb
+rust-project.json
+*.tar
+*.out
+__pycache__/
+*.py[cod]

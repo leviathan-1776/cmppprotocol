@@ -4,9 +4,7 @@ use super::*;
 fn capacity_wait_preserves_event_until_in_flight_permit_is_released() {
     let (spool, mut receiver) = EventSpool::new(1);
     assert!(matches!(
-        spool
-            .try_emit(Event::SubmitDropped { sequence_id: 1 }, false)
-            .result,
+        spool.try_emit(Event::SubmitDropped { sequence_id: 1 }, false).result,
         EmitOutcome::Queued
     ));
     let in_flight = receiver.try_recv().unwrap();
@@ -20,10 +18,7 @@ fn capacity_wait_preserves_event_until_in_flight_permit_is_released() {
     assert_eq!(spool.dropped(), 0);
     drop(in_flight);
 
-    assert!(matches!(
-        spool.try_emit(event, false).result,
-        EmitOutcome::Queued
-    ));
+    assert!(matches!(spool.try_emit(event, false).result, EmitOutcome::Queued));
     let item = receiver.try_recv().unwrap();
     assert!(matches!(
         &item,
@@ -76,18 +71,9 @@ fn emergency_ticket_remains_tracked_until_drain_can_seal() {
             })
             .is_ok()
     );
-    assert!(matches!(
-        receiver.try_recv().unwrap(),
-        EventSpoolItem::Event { .. }
-    ));
-    assert!(matches!(
-        receiver.try_recv().unwrap(),
-        EventSpoolItem::Event { .. }
-    ));
-    assert!(matches!(
-        receiver.try_recv().unwrap(),
-        EventSpoolItem::Terminal { .. }
-    ));
+    assert!(matches!(receiver.try_recv().unwrap(), EventSpoolItem::Event { .. }));
+    assert!(matches!(receiver.try_recv().unwrap(), EventSpoolItem::Event { .. }));
+    assert!(matches!(receiver.try_recv().unwrap(), EventSpoolItem::Terminal { .. }));
     assert_eq!(spool.depth.current.load(Ordering::SeqCst), 0);
 }
 

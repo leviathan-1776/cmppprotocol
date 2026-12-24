@@ -56,9 +56,9 @@ impl UdhReferencePool {
             bucket_ids.push(self.bucket_id(&source, &[0; 21]));
         } else {
             bucket_ids.extend(
-                destinations.iter().map(|destination| {
-                    self.bucket_id(&source, &normalize_udh_address(destination))
-                }),
+                destinations
+                    .iter()
+                    .map(|destination| self.bucket_id(&source, &normalize_udh_address(destination))),
             );
             bucket_ids.sort_unstable();
             bucket_ids.dedup();
@@ -93,20 +93,15 @@ impl UdhReferencePool {
         let mut ids = bucket_ids.into_vec();
         ids.sort_unstable();
         ids.dedup();
-        let mut guards: Vec<PkMutexGuard<'_, UdhReferenceBucket>> = ids
-            .iter()
-            .map(|&bucket_id| self.buckets[bucket_id].lock())
-            .collect();
+        let mut guards: Vec<PkMutexGuard<'_, UdhReferenceBucket>> =
+            ids.iter().map(|&bucket_id| self.buckets[bucket_id].lock()).collect();
         for guard in guards.iter_mut() {
             purge_udh_cooldowns(guard, now);
         }
 
         for offset in 0..=u8::MAX {
             let reference = preferred.wrapping_add(offset);
-            if guards
-                .iter()
-                .all(|guard| !udh_reference_is_set(guard, reference))
-            {
+            if guards.iter().all(|guard| !udh_reference_is_set(guard, reference)) {
                 for guard in guards.iter_mut() {
                     set_udh_reference(&mut guard.active, reference);
                 }

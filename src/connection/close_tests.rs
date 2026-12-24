@@ -9,15 +9,11 @@ async fn connected() -> (CmppConnection, JoinHandle<()>) {
             let frame = frame.unwrap();
             match frame.pdu {
                 Pdu::Terminate => {
-                    let _ = write
-                        .write_all(&Pdu::TerminateResp.encode(frame.sequence_id))
-                        .await;
+                    let _ = write.write_all(&Pdu::TerminateResp.encode(frame.sequence_id)).await;
                     break;
                 }
                 Pdu::ActiveTest => {
-                    let _ = write
-                        .write_all(&Pdu::ActiveTestResp.encode(frame.sequence_id))
-                        .await;
+                    let _ = write.write_all(&Pdu::ActiveTestResp.encode(frame.sequence_id)).await;
                 }
                 Pdu::Submit(_) => {}
                 other => panic!("意外请求: {other:?}"),
@@ -86,9 +82,7 @@ async fn cleanup_takeover_preserves_pending_events_before_terminal() {
 
         // 原执行者取消后，共享进度仍持有 sequence；接管必须发布它后才能封口。
         drop(first);
-        gate_tx
-            .send(Event::SubmitDropped { sequence_id: 0 })
-            .unwrap();
+        gate_tx.send(Event::SubmitDropped { sequence_id: 0 }).unwrap();
         let (_, received) = tokio::join!(takeover, async {
             let mut received = Vec::new();
             while let Some(event) = events.recv().await {
@@ -102,10 +96,7 @@ async fn cleanup_takeover_preserves_pending_events_before_terminal() {
         assert_eq!(received, [0, sequence_id]);
         assert_eq!(connection.metrics().events_dropped, 0);
         assert_eq!(connection.metrics().submits_in_flight, 0);
-        assert_eq!(
-            connection.close_with_timeout(Duration::from_secs(2)).await,
-            Ok(())
-        );
+        assert_eq!(connection.close_with_timeout(Duration::from_secs(2)).await, Ok(()));
         join_server(server).await;
     })
     .await
@@ -140,10 +131,7 @@ async fn worker_panic_closes_connection_and_releases_pending() {
     .unwrap();
     assert!(matches!(terminal, Event::Disconnected(Error::Io(error))
         if error.to_string().contains("injected-panic")));
-    assert_eq!(
-        connection.close_with_timeout(Duration::from_secs(2)).await,
-        Ok(())
-    );
+    assert_eq!(connection.close_with_timeout(Duration::from_secs(2)).await, Ok(()));
     assert_eq!(connection.metrics().submits_in_flight, 0);
     join_server(server).await;
 }
@@ -154,10 +142,7 @@ async fn unexpected_worker_return_is_observed_before_explicit_close() {
     let mut stopped = spawn_worker("injected-return", connection.inner.clone(), async {});
     stopped.join().await;
     assert!(connection.is_closed());
-    assert_eq!(
-        connection.close_with_timeout(Duration::from_secs(2)).await,
-        Ok(())
-    );
+    assert_eq!(connection.close_with_timeout(Duration::from_secs(2)).await, Ok(()));
     join_server(server).await;
 }
 
@@ -193,10 +178,7 @@ async fn total_close_deadline_does_not_cancel_background_cleanup() {
     assert!(connection.is_closed());
     assert!(!connection.inner.close.cleanup_completed());
     drop(gate);
-    assert_eq!(
-        connection.close_with_timeout(Duration::from_secs(5)).await,
-        Ok(())
-    );
+    assert_eq!(connection.close_with_timeout(Duration::from_secs(5)).await, Ok(()));
     join_server(server).await;
 }
 
@@ -214,10 +196,7 @@ async fn canceled_close_waiter_leaves_shared_driver_running() {
     drop(waiter);
     assert!(connection.is_closed());
     drop(gate);
-    assert_eq!(
-        connection.close_with_timeout(Duration::from_secs(5)).await,
-        Ok(())
-    );
+    assert_eq!(connection.close_with_timeout(Duration::from_secs(5)).await, Ok(()));
     join_server(server).await;
 }
 
@@ -234,9 +213,6 @@ async fn cleanup_timeout_is_reported_instead_of_success() {
     tokio::time::timeout(Duration::from_secs(5), wait_until_true(&mut cleanup))
         .await
         .unwrap();
-    assert_eq!(
-        connection.close_with_timeout(Duration::from_secs(5)).await,
-        Ok(())
-    );
+    assert_eq!(connection.close_with_timeout(Duration::from_secs(5)).await, Ok(()));
     join_server(server).await;
 }

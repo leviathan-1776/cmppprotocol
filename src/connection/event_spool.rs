@@ -17,7 +17,7 @@ pub(super) enum EventSpoolItem {
         _depth_permit: EventDepthPermit,
     },
     /// 拆连终态事件批量：一个 spool 槽携带多个 SubmitDropped，避免大窗口
-    /// 拆连的事件洪峰挤占 spool 容量（含留给 Terminal 的 emergency 槽）。
+    /// 拆连的事件洪峰挤占普通 spool 容量（emergency 工单槽与 Terminal 槽另行预留）。
     Batch {
         events: Vec<Event>,
         _depth_permit: EventDepthPermit,
@@ -231,26 +231,17 @@ impl EventSpool {
 
     // 沿用 Tokio try_send 的所有权契约：暂满时原样返还批次供重试，避免额外堆分配。
     #[allow(clippy::result_large_err)]
-    pub(super) fn try_send(
-        &self,
-        item: EventSpoolItem,
-    ) -> Result<(), mpsc::error::TrySendError<EventSpoolItem>> {
+    pub(super) fn try_send(&self, item: EventSpoolItem) -> Result<(), mpsc::error::TrySendError<EventSpoolItem>> {
         self.sender.try_send(item)
     }
 
     pub(super) fn track_reader(&self) -> EventTicketGuard {
-        let _admission = self
-            .admission
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _admission = self.admission.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         EventTicketGuard::new(self.tickets.clone())
     }
 
     pub(super) fn begin_terminal(&self) -> bool {
-        let mut admission = self
-            .admission
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut admission = self.admission.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if *admission == EventAdmissionState::Terminal {
             return false;
         }
@@ -282,14 +273,9 @@ impl EventSpool {
     pub(super) fn reserve_deferred(&self, overload: bool) -> Admission<ReserveOutcome> {
         let mut start_overload_close = false;
         let reservation = {
-            let mut admission = self
-                .admission
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut admission = self.admission.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             match *admission {
-                EventAdmissionState::Terminal | EventAdmissionState::Sealed => {
-                    Err(EventReservationError::Closed)
-                }
+                EventAdmissionState::Terminal | EventAdmissionState::Sealed => Err(EventReservationError::Closed),
                 EventAdmissionState::Overflowed => Err(EventReservationError::Overflowed),
                 EventAdmissionState::Open | EventAdmissionState::Draining => {
                     if self.depth.current.load(Ordering::SeqCst) < self.capacity {
@@ -314,8 +300,7 @@ impl EventSpool {
                         self.depth.released.notify_one();
                         self.counters.overflowed.store(true, Ordering::Release);
                         start_overload_close = true;
-                        self.make_event_ticket()
-                            .map_err(|()| EventReservationError::Overflowed)
+                        self.make_event_ticket().map_err(|()| EventReservationError::Overflowed)
                     }
                 }
             }
@@ -333,10 +318,7 @@ impl EventSpool {
     pub(super) fn try_emit(&self, event: Event, overload: bool) -> Admission<EmitOutcome> {
         let mut start_overload_close = false;
         let delivered = {
-            let mut admission = self
-                .admission
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut admission = self.admission.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             match *admission {
                 EventAdmissionState::Terminal | EventAdmissionState::Sealed => false,
                 EventAdmissionState::Overflowed => false,
@@ -385,24 +367,15 @@ impl EventSpool {
     }
 
     pub(super) fn begin_drain(&self) {
-        let mut admission = self
-            .admission
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut admission = self.admission.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if *admission == EventAdmissionState::Open {
             *admission = EventAdmissionState::Draining;
         }
     }
 
     pub(super) fn seal_if_idle(&self) -> bool {
-        let mut admission = self
-            .admission
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if matches!(
-            *admission,
-            EventAdmissionState::Sealed | EventAdmissionState::Terminal
-        ) {
+        let mut admission = self.admission.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if matches!(*admission, EventAdmissionState::Sealed | EventAdmissionState::Terminal) {
             return true;
         }
         if *self.tickets.pending_tx.borrow() != 0 {
@@ -414,10 +387,7 @@ impl EventSpool {
     }
 
     pub(super) fn seal(&self) {
-        let mut admission = self
-            .admission
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut admission = self.admission.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if *admission != EventAdmissionState::Terminal {
             *admission = EventAdmissionState::Sealed;
             self.depth.released.notify_one();
@@ -427,14 +397,8 @@ impl EventSpool {
     pub(super) fn mark_overflowed(&self) {
         self.counters.overflowed.store(true, Ordering::Release);
         {
-            let mut admission = self
-                .admission
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if matches!(
-                *admission,
-                EventAdmissionState::Open | EventAdmissionState::Draining
-            ) {
+            let mut admission = self.admission.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            if matches!(*admission, EventAdmissionState::Open | EventAdmissionState::Draining) {
                 *admission = EventAdmissionState::Overflowed;
                 self.depth.released.notify_one();
             }
@@ -453,10 +417,7 @@ pub(super) async fn event_dispatcher_task(
 
     while let Some(item) = event_spool_rx.recv().await {
         match item {
-            EventSpoolItem::Direct {
-                event,
-                _depth_permit,
-            } => {
+            EventSpoolItem::Direct { event, _depth_permit } => {
                 dispatch_direct_event(
                     &events_tx,
                     &counters,
@@ -467,10 +428,7 @@ pub(super) async fn event_dispatcher_task(
                 )
                 .await;
             }
-            EventSpoolItem::Batch {
-                events,
-                _depth_permit,
-            } => {
+            EventSpoolItem::Batch { events, _depth_permit } => {
                 for event in events {
                     dispatch_direct_event(
                         &events_tx,
@@ -508,10 +466,7 @@ pub(super) async fn event_dispatcher_task(
                 )
                 .await;
             }
-            EventSpoolItem::Terminal {
-                reason,
-                _depth_permit,
-            } => {
+            EventSpoolItem::Terminal { reason, _depth_permit } => {
                 if let Some(reason) = reason {
                     // 普通 event 始终通过 reserve_many(2) 发送，刻意保留一个
                     // slot 给终态，避免消费者暂时不读时 TERMINAL 永远排不到。

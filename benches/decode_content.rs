@@ -28,11 +28,7 @@ fn main() {
         ("chinese_70", 0, utf16(&"中".repeat(70))),
         ("emoji_35", 0, utf16(&"😀".repeat(35))),
         ("mixed", 0, utf16(&"A中😀".repeat(16))),
-        (
-            "unpaired_surrogates",
-            0,
-            [0xd8, 0, 0, 65, 0xdc, 0].repeat(20),
-        ),
+        ("unpaired_surrogates", 0, [0xd8, 0, 0, 65, 0xdc, 0].repeat(20)),
         ("udh_chinese", 1, udh),
         ("odd_bytes", 0, vec![0x4e, 0x2d, 0xff]),
         ("udh_six_bytes", 1, vec![5, 0, 3, 7, 2, 1]),
@@ -40,11 +36,7 @@ fn main() {
     println!("sample,iterations,ns_per_call,allocations_per_call,bytes_per_call");
     for (name, udhi, data) in samples {
         // 确保两种实现测量的是相同输出，沿用旧算法计算样本期望值。
-        let payload = if udhi == 1 && data.len() > 6 {
-            &data[6..]
-        } else {
-            &data
-        };
+        let payload = if udhi == 1 && data.len() > 6 { &data[6..] } else { &data };
         let expected = if payload.len() % 2 == 0 {
             String::from_utf16_lossy(
                 &payload

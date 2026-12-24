@@ -100,12 +100,7 @@ impl SubmitOptions {
     }
 
     /// 设置 fee 参数。
-    pub fn fee(
-        mut self,
-        user_type: u8,
-        fee_type: impl Into<String>,
-        fee_code: impl Into<String>,
-    ) -> Self {
+    pub fn fee(mut self, user_type: u8, fee_type: impl Into<String>, fee_code: impl Into<String>) -> Self {
         self.fee_user_type = user_type;
         self.fee_type = fee_type.into();
         self.fee_code = fee_code.into();
@@ -122,8 +117,7 @@ impl SubmitOptions {
     /// 定长文本字段无效，或 destination 数量、长短信 segment 数量超过 CMPP 2.0
     /// 的 8-bit 字段表示范围时 panic。需要处理不可信输入时，请使用 [`Self::try_build_submits`]。
     pub fn build_submits(&self, content: &str) -> Vec<Submit> {
-        self.try_build_submits(content)
-            .expect("无法构造合法的 CMPP 2.0 SUBMIT")
+        self.try_build_submits(content).expect("无法构造合法的 CMPP 2.0 SUBMIT")
     }
 
     /// 为给定内容的每个 SMS segment 构造一个 [`Submit`] PDU。

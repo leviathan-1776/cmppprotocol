@@ -1,17 +1,14 @@
 use bytes::BytesMut;
 use cmppprotocol::encoding::{SmsEncoding, encode_content, try_encode_content};
 use cmppprotocol::{
-    CMPP_VERSION_20, CmppConfig, CmppFrameCodec, CmppProtocolParams, Connect, Deliver, Error,
-    Frame, Pdu, Submit, SubmitOptions,
+    CMPP_VERSION_20, CmppConfig, CmppFrameCodec, CmppProtocolParams, Connect, Deliver, Error, Frame, Pdu, Submit,
+    SubmitOptions,
 };
 use tokio_util::codec::Encoder;
 
 #[test]
 fn explicit_encodings_preserve_content_or_report_unrepresentable_characters() {
-    assert_eq!(
-        try_encode_content("A\0\x7f", SmsEncoding::Ascii).unwrap(),
-        b"A\0\x7f"
-    );
+    assert_eq!(try_encode_content("A\0\x7f", SmsEncoding::Ascii).unwrap(), b"A\0\x7f");
     for text in ["中", "é", "\u{1f600}"] {
         assert!(matches!(
             try_encode_content(text, SmsEncoding::Ascii),
@@ -99,10 +96,7 @@ fn submit_fixed_fields_accept_exact_width_and_reject_invalid_values() {
 fn connect_and_deliver_fixed_fields_reject_invalid_values() {
     for source in ["1234567", "中", "A\0B"] {
         let connect = Connect::new(source, "secret", CMPP_VERSION_20);
-        assert!(matches!(
-            Pdu::Connect(connect).try_encode(1),
-            Err(Error::Config(_))
-        ));
+        assert!(matches!(Pdu::Connect(connect).try_encode(1), Err(Error::Config(_))));
     }
     assert!(
         Pdu::Connect(Connect::new("123456", "secret", CMPP_VERSION_20))
@@ -134,10 +128,7 @@ fn connect_and_deliver_fixed_fields_reject_invalid_values() {
         for invalid in ["1".repeat(width + 1), "中".into(), "A\0B".into()] {
             let mut pdu = base.clone();
             *field(&mut pdu) = invalid;
-            assert!(matches!(
-                Pdu::Deliver(pdu).try_encode(1),
-                Err(Error::Config(_))
-            ));
+            assert!(matches!(Pdu::Deliver(pdu).try_encode(1), Err(Error::Config(_))));
         }
     }
 }
@@ -145,10 +136,7 @@ fn connect_and_deliver_fixed_fields_reject_invalid_values() {
 #[test]
 fn invalid_routing_is_rejected_by_builder_and_codec_without_partial_output() {
     let options = SubmitOptions::new("SVC", "901234", "1".repeat(22), "13800138000");
-    assert!(matches!(
-        options.try_build_submits("hello"),
-        Err(Error::Config(_))
-    ));
+    assert!(matches!(options.try_build_submits("hello"), Err(Error::Config(_))));
     let mut invalid = submit();
     invalid.dest_terminal_ids[0].push_str("12345678901");
     let mut buffer = BytesMut::from(&b"prefix"[..]);

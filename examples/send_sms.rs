@@ -55,10 +55,7 @@ async fn send_and_close(
         println!("已入队分片: {sequences:?}");
         tokio::time::timeout(budget, async {
             loop {
-                if sequences
-                    .iter()
-                    .all(|id| completed_rx.borrow().contains(id))
-                {
+                if sequences.iter().all(|id| completed_rx.borrow().contains(id)) {
                     return Ok(());
                 }
                 completed_rx.changed().await.map_err(|_| Error::Closed)?;

@@ -31,10 +31,7 @@ use crate::encoding::{SubmitContentPlan, prepare_submit_content};
 use crate::error::{Error, Result};
 use crate::pdu::{Connect, Deliver, DeliverResp, Frame, Pdu, Submit, compute_authenticator_ismg};
 use crate::submit::SubmitOptions;
-use crate::types::{
-    CODEC_INITIAL_CAPACITY, INCOMING_CHANNEL_CAPACITY, SEND_CHANNEL_CAPACITY,
-    TIMEOUT_CHECK_INTERVAL,
-};
+use crate::types::{CODEC_INITIAL_CAPACITY, INCOMING_CHANNEL_CAPACITY, SEND_CHANNEL_CAPACITY, TIMEOUT_CHECK_INTERVAL};
 
 mod close;
 mod heartbeat;
@@ -54,19 +51,11 @@ use close::{CloseCoordinator, SUBMIT_DROPPED_BATCH_SIZE};
 mod sequence;
 mod udh;
 
-use event_spool::{
-    EmitOutcome, EventReservationError, EventSpool, EventTicket, ReserveOutcome,
-    event_dispatcher_task,
-};
+use event_spool::{EmitOutcome, EventReservationError, EventSpool, EventTicket, ReserveOutcome, event_dispatcher_task};
 #[cfg(test)]
-use event_spool::{
-    EventDepth, EventDepthPermit, EventDispatchError, EventSpoolItem, dispatch_event_with_budget,
-};
+use event_spool::{EventDepth, EventDepthPermit, EventDispatchError, EventSpoolItem, dispatch_event_with_budget};
 use sequence::{SequenceLease, SequenceRegistry};
-use udh::{
-    DEFAULT_UDH_REFERENCE_COOLDOWN, MAX_UDH_REFERENCE_COOLDOWN, UDH_REFERENCE_POOL,
-    UdhReferenceLease,
-};
+use udh::{DEFAULT_UDH_REFERENCE_COOLDOWN, MAX_UDH_REFERENCE_COOLDOWN, UDH_REFERENCE_POOL, UdhReferenceLease};
 
 // control 队列需要容纳 DELIVER_RESP/心跳响应/TERMINATE；给足余量，避免
 // 上行突发时 reader 因入队阻塞而停止读取 SUBMIT_RESP。
@@ -285,10 +274,8 @@ impl Inner {
             }
             return false;
         }
-        self.drain_submits_on_close
-            .store(drain_submits, Ordering::SeqCst);
-        self.phase
-            .store(ConnectionPhase::Closing as u8, Ordering::SeqCst);
+        self.drain_submits_on_close.store(drain_submits, Ordering::SeqCst);
+        self.phase.store(ConnectionPhase::Closing as u8, Ordering::SeqCst);
         self.phase_tx.send_if_modified(|phase| {
             if *phase == ConnectionPhase::Open {
                 *phase = ConnectionPhase::Closing;
@@ -305,11 +292,7 @@ impl Inner {
             .submit_admission
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if self
-            .phase
-            .swap(ConnectionPhase::Closed as u8, Ordering::SeqCst)
-            == ConnectionPhase::Closed as u8
-        {
+        if self.phase.swap(ConnectionPhase::Closed as u8, Ordering::SeqCst) == ConnectionPhase::Closed as u8 {
             return false;
         }
         self.phase_tx.send_replace(ConnectionPhase::Closed);
@@ -322,19 +305,12 @@ impl Inner {
     /// （begin_closing / transition_to_closed）同样需要该锁，因此批内 phase
     /// 判定与逐帧领取时完全一致。领取后必须完整写完该 frame，避免半包。
     fn claim_submit_attempts(&self, batch: &mut Vec<Outbound>) {
-        let skipped = self
-            .pending_submits
-            .claim(batch, &self.submit_admission, || {
-                self.phase() == ConnectionPhase::Open
-                    || (self.phase() == ConnectionPhase::Closing
-                        && self.drain_submits_on_close.load(Ordering::SeqCst))
-            });
+        let skipped = self.pending_submits.claim(batch, &self.submit_admission, || {
+            self.phase() == ConnectionPhase::Open
+                || (self.phase() == ConnectionPhase::Closing && self.drain_submits_on_close.load(Ordering::SeqCst))
+        });
         for (sequence_id, attempt) in skipped {
-            log::debug!(
-                "跳过过期 SUBMIT attempt: seq_id={}, attempt={}",
-                sequence_id,
-                attempt
-            );
+            log::debug!("跳过过期 SUBMIT attempt: seq_id={}, attempt={}", sequence_id, attempt);
         }
     }
 
@@ -436,8 +412,7 @@ impl CmppConnection {
         let params = config.protocol_params.clone();
         let stream = setup_tcp(&config).await?;
         let (read_half, write_half) = stream.into_split();
-        let mut framed =
-            FramedRead::with_capacity(read_half, CmppFrameCodec, CODEC_INITIAL_CAPACITY);
+        let mut framed = FramedRead::with_capacity(read_half, CmppFrameCodec, CODEC_INITIAL_CAPACITY);
         let mut write_half = write_half;
 
         // --- handshake ---
@@ -482,10 +457,9 @@ impl CmppConnection {
             }
         };
         log::info!(
-            "CMPP CONNECT_RESP: status={}, version=0x{:02x}, authenticator_ismg={}",
+            "CMPP CONNECT_RESP: status={}, version=0x{:02x}, authenticator_ismg=<redacted>",
             cr.status,
-            cr.version,
-            hex_bytes(&cr.authenticator_ismg)
+            cr.version
         );
 
         if cr.status != 0 {
@@ -503,12 +477,10 @@ impl CmppConnection {
             if cr.authenticator_ismg != expected {
                 log::error!(
                     "AuthenticatorISMG 校验失败: account='{}', host={}:{}, \
-                     received={}, expected={}, ismg_all_zero={}",
+                     received=<redacted>, expected=<redacted>, ismg_all_zero={}",
                     config.account,
                     config.host,
                     config.port,
-                    hex_bytes(&cr.authenticator_ismg),
-                    hex_bytes(&expected),
                     cr.authenticator_ismg.iter().all(|&b| b == 0)
                 );
                 if cr.authenticator_ismg.iter().all(|&b| b == 0) {
@@ -552,9 +524,7 @@ impl CmppConnection {
             terminal_reason: StdMutex::new(None),
             pending_submits: PendingSubmits::new(window_size),
             window_semaphore: Arc::new(Semaphore::new(window_size)),
-            manual_batch_semaphore: Arc::new(Semaphore::new(
-                window_size.min(MAX_MANUAL_SEQUENCE_BATCHES),
-            )),
+            manual_batch_semaphore: Arc::new(Semaphore::new(window_size.min(MAX_MANUAL_SEQUENCE_BATCHES))),
             submit_admission: StdMutex::new(()),
             heartbeat_pending: PendingHeartbeat::new(),
             submits_admitted: AtomicU64::new(0),
@@ -714,14 +684,12 @@ impl CmppConnection {
             let preferred = plan
                 .preferred_ref()
                 .ok_or_else(|| Error::Config("long SMS UDH 无效".to_string()))?;
-            let bucket_ids =
-                UDH_REFERENCE_POOL.bucket_ids(&options.src_id, &options.dest_terminal_ids);
+            let bucket_ids = UDH_REFERENCE_POOL.bucket_ids(&options.src_id, &options.dest_terminal_ids);
             let lease = UDH_REFERENCE_POOL
                 .try_acquire(bucket_ids, preferred, self.inner.udh_reference_cooldown)
                 .ok_or_else(|| {
                     Error::ResourceExhausted(
-                        "同一短信重组域的 8-bit UDH reference 已全部占用（受 cooldown 约束，稍后重试）"
-                            .to_string(),
+                        "同一短信重组域的 8-bit UDH reference 已全部占用（受 cooldown 约束，稍后重试）".to_string(),
                     )
                 })?;
             Some(lease)
@@ -736,8 +704,7 @@ impl CmppConnection {
                     .reserve_batch(base, segment_count)
                     .ok_or_else(|| {
                         Error::Config(
-                            "base_sequence_id 区间超过 255 段、包含重复值或已被当前 connection 使用"
-                                .to_string(),
+                            "base_sequence_id 区间超过 255 段、包含重复值或已被当前 connection 使用".to_string(),
                         )
                     })?
                     .into_iter(),
@@ -862,10 +829,6 @@ fn partial_submit_error(sequence_ids: &mut Vec<u32>, source: Error) -> Error {
     }
 }
 
-fn hex_bytes(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{:02x}", b)).collect()
-}
-
 /// 建立 TCP connection 并应用 socket options。
 async fn setup_tcp(config: &CmppConfig) -> Result<TcpStream> {
     let addr = format!("{}:{}", config.host, config.port);
@@ -986,8 +949,7 @@ async fn writer_task(
             break 'outer;
         }
         let can_send_submit = phase == ConnectionPhase::Open
-            || (phase == ConnectionPhase::Closing
-                && inner.drain_submits_on_close.load(Ordering::SeqCst));
+            || (phase == ConnectionPhase::Closing && inner.drain_submits_on_close.load(Ordering::SeqCst));
         let next = if can_send_submit {
             if control_burst >= CONTROL_BURST_LIMIT {
                 tokio::select! {
@@ -1043,9 +1005,7 @@ async fn writer_task(
             let (outbound, is_submit) = match cursor.take() {
                 Some(pair) => pair,
                 None => {
-                    if batch.len() >= inner.write_batch_max_frames
-                        || batch_bytes >= inner.write_batch_max_bytes
-                    {
+                    if batch.len() >= inner.write_batch_max_frames || batch_bytes >= inner.write_batch_max_bytes {
                         break;
                     }
                     let phase_now = inner.phase();
@@ -1057,9 +1017,7 @@ async fn writer_task(
                             .try_recv()
                             .ok()
                             .map(|outbound| (outbound, true))
-                            .or_else(|| {
-                                control_rx.try_recv().ok().map(|outbound| (outbound, false))
-                            })
+                            .or_else(|| control_rx.try_recv().ok().map(|outbound| (outbound, false)))
                     } else if can_submit_now {
                         control_rx
                             .try_recv()
@@ -1097,9 +1055,7 @@ async fn writer_task(
             if let Some(key) = outbound.heartbeat_attempt() {
                 if !inner
                     .heartbeat_pending
-                    .claim(key, &inner.submit_admission, || {
-                        inner.phase() == ConnectionPhase::Open
-                    })
+                    .claim(key, &inner.submit_admission, || inner.phase() == ConnectionPhase::Open)
                 {
                     log::debug!(
                         "跳过过期 ACTIVE_TEST attempt: seq_id={}, attempt={}",
@@ -1110,15 +1066,11 @@ async fn writer_task(
                 }
             }
             let phase_now = inner.phase();
-            if matches!(outbound.kind, OutboundKind::Heartbeat(_))
-                && phase_now != ConnectionPhase::Open
-            {
+            if matches!(outbound.kind, OutboundKind::Heartbeat(_)) && phase_now != ConnectionPhase::Open {
                 continue;
             }
             if matches!(outbound.kind, OutboundKind::LocalTerminate { .. })
-                && inner
-                    .peer_terminate_response_written
-                    .load(Ordering::Acquire)
+                && inner.peer_terminate_response_written.load(Ordering::Acquire)
             {
                 log::debug!("peer TERMINATE 已完成响应，取消尚未写出的本地 TERMINATE");
                 continue;
@@ -1188,9 +1140,7 @@ async fn writer_task(
             Ok(()) => {
                 let written_at = Instant::now();
                 inner.write_batches.fetch_add(1, Ordering::Relaxed);
-                inner
-                    .write_frames
-                    .fetch_add(batch.len() as u64, Ordering::Relaxed);
+                inner.write_frames.fetch_add(batch.len() as u64, Ordering::Relaxed);
                 // 单次写锁批量完成整批 SUBMIT attempt 的 Writing→AwaitingResponse
                 // 转移（或写入期间已响应时移除条目）。
                 complete_keys.clear();
@@ -1202,13 +1152,9 @@ async fn writer_task(
                 inner.complete_submit_attempts(&complete_keys, written_at);
                 for outbound in batch.drain(..) {
                     match outbound.kind {
-                        OutboundKind::Heartbeat(key) => {
-                            inner.heartbeat_pending.complete_write(key, written_at)
-                        }
+                        OutboundKind::Heartbeat(key) => inner.heartbeat_pending.complete_write(key, written_at),
                         OutboundKind::PeerTerminateResponse { written_tx } => {
-                            inner
-                                .peer_terminate_response_written
-                                .store(true, Ordering::Release);
+                            inner.peer_terminate_response_written.store(true, Ordering::Release);
                             let _ = written_tx.send(());
                         }
                         OutboundKind::LocalTerminate {
@@ -1295,9 +1241,7 @@ async fn reader_task(
                     let reservation = match inner.try_reserve_deferred_event(false) {
                         ReserveOutcome::Accepted(ticket) => Ok(ticket),
                         ReserveOutcome::Rejected(error) => Err(error),
-                        ReserveOutcome::Wait => {
-                            inner.reserve_reader_event(response_budget_started_at).await
-                        }
+                        ReserveOutcome::Wait => inner.reserve_reader_event(response_budget_started_at).await,
                     };
                     let event_ticket = match reservation {
                         Ok(ticket) => ticket,
@@ -1370,9 +1314,8 @@ async fn reader_task(
                     inner.peer_terminate_seen.store(true, Ordering::SeqCst);
                     inner.begin_closing(false);
                     inner.begin_event_drain();
-                    let (outbound, written_rx) = Outbound::peer_terminate_response(
-                        Frame::new(sequence_id, Pdu::TerminateResp).encode(),
-                    );
+                    let (outbound, written_rx) =
+                        Outbound::peer_terminate_response(Frame::new(sequence_id, Pdu::TerminateResp).encode());
                     let response_result = tokio::time::timeout(inner.response_timeout, async {
                         send_outbound_until_closed(&inner.control_tx, outbound, &mut phase_rx)
                             .await
@@ -1538,11 +1481,7 @@ fn try_flush_submit_resps<'a>(
 }
 
 /// 在没有未完成 heartbeat 时周期性发送 ACTIVE_TEST。
-async fn heartbeat_task(
-    inner: Arc<Inner>,
-    interval: Duration,
-    mut phase_rx: watch::Receiver<ConnectionPhase>,
-) {
+async fn heartbeat_task(inner: Arc<Inner>, interval: Duration, mut phase_rx: watch::Receiver<ConnectionPhase>) {
     let mut ticker = tokio::time::interval(interval);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
@@ -1584,10 +1523,7 @@ async fn heartbeat_task(
             &inner.submit_admission,
             || inner.phase() == ConnectionPhase::Open,
             || {
-                queue_permit.send(Outbound::heartbeat(
-                    Pdu::ActiveTest.encode(key.sequence_id),
-                    key,
-                ));
+                queue_permit.send(Outbound::heartbeat(Pdu::ActiveTest.encode(key.sequence_id), key));
             },
         );
     }
@@ -1598,14 +1534,11 @@ async fn heartbeat_task(
 async fn timeout_task(inner: Arc<Inner>, mut phase_rx: watch::Receiver<ConnectionPhase>) {
     let timeout = inner.response_timeout;
     let retry_count = inner.retry_count;
-    let active_check_interval =
-        (timeout / MAX_SUBMIT_RETRY_SPREAD_TICKS as u32).min(TIMEOUT_CHECK_INTERVAL);
+    let active_check_interval = (timeout / MAX_SUBMIT_RETRY_SPREAD_TICKS as u32).min(TIMEOUT_CHECK_INTERVAL);
     let jitter = timeout_scan_jitter(active_check_interval);
-    let mut ticker =
-        tokio::time::interval_at(tokio::time::Instant::now() + jitter, active_check_interval);
+    let mut ticker = tokio::time::interval_at(tokio::time::Instant::now() + jitter, active_check_interval);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut expired_submits: Vec<(Instant, SubmitAttemptKey)> =
-        Vec::with_capacity(inner.window_size);
+    let mut expired_submits: Vec<(Instant, SubmitAttemptKey)> = Vec::with_capacity(inner.window_size);
     let mut timeout_samples = Vec::with_capacity(SUBMIT_TIMEOUT_LOG_SAMPLES);
 
     loop {
@@ -1644,10 +1577,7 @@ async fn timeout_task(inner: Arc<Inner>, mut phase_rx: watch::Receiver<Connectio
                         &inner.submit_admission,
                         || inner.phase() == ConnectionPhase::Open,
                         || {
-                            queue_permit.send(Outbound::heartbeat(
-                                Pdu::ActiveTest.encode(key.sequence_id),
-                                next_key,
-                            ));
+                            queue_permit.send(Outbound::heartbeat(Pdu::ActiveTest.encode(key.sequence_id), next_key));
                         },
                     );
                     if committed {
@@ -1766,9 +1696,7 @@ fn take_unexpected_pdu_log_slot(inner: &Inner) -> Option<usize> {
     loop {
         let last = inner.unexpected_pdu_log_at.load(Ordering::Relaxed);
         if last != u64::MAX && now_millis.saturating_sub(last) < interval_millis {
-            inner
-                .unexpected_pdu_suppressed
-                .fetch_add(1, Ordering::Relaxed);
+            inner.unexpected_pdu_suppressed.fetch_add(1, Ordering::Relaxed);
             return None;
         }
         if inner

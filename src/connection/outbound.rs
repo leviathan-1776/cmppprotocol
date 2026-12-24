@@ -56,12 +56,7 @@ impl Outbound {
         }
     }
 
-    pub(super) fn event_after_write(
-        packet: Bytes,
-        started_at: Instant,
-        ticket: EventTicket,
-        event: Event,
-    ) -> Self {
+    pub(super) fn event_after_write(packet: Bytes, started_at: Instant, ticket: EventTicket, event: Event) -> Self {
         Self {
             packet,
             kind: OutboundKind::DeliverResponse {
@@ -72,10 +67,7 @@ impl Outbound {
         }
     }
 
-    pub(super) fn local_terminate(
-        packet: Bytes,
-        written_flag: Arc<AtomicBool>,
-    ) -> (Self, oneshot::Receiver<()>) {
+    pub(super) fn local_terminate(packet: Bytes, written_flag: Arc<AtomicBool>) -> (Self, oneshot::Receiver<()>) {
         let (written_tx, written_rx) = oneshot::channel();
         (
             Self {

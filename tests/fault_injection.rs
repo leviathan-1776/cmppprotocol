@@ -68,11 +68,20 @@ async fn reversed_failure_responses_match_sequences_and_release_window() {
 #[tokio::test]
 async fn lost_response_retries_identical_packet_then_completes_once() {
     tokio::time::timeout(Duration::from_secs(15), async {
-        let mut mock = MockIsmg::start(Faults { drop_first: 1, ..Faults::default() }, params()).await;
+        let mut mock = MockIsmg::start(
+            Faults {
+                drop_first: 1,
+                ..Faults::default()
+            },
+            params(),
+        )
+        .await;
         let conn = CmppConnection::connect(mock.config.clone()).await.unwrap();
         let mut events = conn.take_events().await.unwrap();
         let seq = conn.submit(&options(), "retry", None).await.unwrap()[0];
-        assert!(matches!(events.recv().await, Some(Event::SubmitResp { sequence_id, result: 0, .. }) if sequence_id == seq));
+        assert!(
+            matches!(events.recv().await, Some(Event::SubmitResp { sequence_id, result: 0, .. }) if sequence_id == seq)
+        );
         let mut packets = Vec::new();
         while packets.len() < 2 {
             if let Observed::Submit { sequence_id, packet } = mock.observed.recv().await.unwrap() {
@@ -87,16 +96,22 @@ async fn lost_response_retries_identical_packet_then_completes_once() {
         conn.close().await;
         assert!(events.recv().await.is_none());
         mock.finish().await;
-    }).await.expect("丢响应重传测试超时");
+    })
+    .await
+    .expect("丢响应重传测试超时");
 }
 
 #[tokio::test]
 async fn late_duplicate_response_does_not_publish_second_terminal() {
     tokio::time::timeout(Duration::from_secs(15), async {
-        let mut mock = MockIsmg::start(Faults {
-            response_delay: Duration::from_millis(1600),
-            ..Faults::default()
-        }, params()).await;
+        let mut mock = MockIsmg::start(
+            Faults {
+                response_delay: Duration::from_millis(1600),
+                ..Faults::default()
+            },
+            params(),
+        )
+        .await;
         let conn = CmppConnection::connect(mock.config.clone()).await.unwrap();
         let mut events = conn.take_events().await.unwrap();
         let seq = conn.submit(&options(), "late", None).await.unwrap()[0];
@@ -113,7 +128,9 @@ async fn late_duplicate_response_does_not_publish_second_terminal() {
         assert_eq!(conn.metrics().submit_responses, 1);
         assert_eq!(conn.metrics().submit_timeouts, 0);
         mock.finish().await;
-    }).await.expect("迟到响应测试超时");
+    })
+    .await
+    .expect("迟到响应测试超时");
 }
 
 #[tokio::test]
@@ -200,9 +217,7 @@ async fn stalled_consumer_closes_live_connection_with_exact_loss_count() {
         loop {
             match events.recv().await.unwrap() {
                 Event::SubmitResp {
-                    sequence_id,
-                    result: 0,
-                    ..
+                    sequence_id, result: 0, ..
                 } => received.push(sequence_id),
                 Event::Disconnected(Error::ChannelClosed) => break,
                 other => panic!("预期事件背压拆连，实际 {:?}", other),
@@ -212,11 +227,7 @@ async fn stalled_consumer_closes_live_connection_with_exact_loss_count() {
         submitted.sort_unstable();
         received.sort_unstable();
         assert!(received.windows(2).all(|pair| pair[0] != pair[1]));
-        assert!(
-            received
-                .iter()
-                .all(|seq| submitted.binary_search(seq).is_ok())
-        );
+        assert!(received.iter().all(|seq| submitted.binary_search(seq).is_ok()));
         assert_eq!(conn.metrics().events_dropped, (N - received.len()) as u64);
         assert_eq!(conn.metrics().submits_in_flight, 0);
         assert!(events.recv().await.is_none());

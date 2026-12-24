@@ -27,14 +27,7 @@ impl Tracker {
         self.active_registrations += 1;
     }
 
-    pub fn register(
-        &mut self,
-        call: u64,
-        ids: &[u32],
-        start: Instant,
-        returned: Instant,
-        sampled: bool,
-    ) {
+    pub fn register(&mut self, call: u64, ids: &[u32], start: Instant, returned: Instant, sampled: bool) {
         assert!(self.active_registrations > 0);
         if sampled && !ids.is_empty() {
             self.sampled_calls += 1;
@@ -88,10 +81,7 @@ impl Tracker {
             }
             Some(None) => {}
             None => {
-                assert!(
-                    self.active_registrations > 0,
-                    "terminal without active registration"
-                );
+                assert!(self.active_registrations > 0, "terminal without active registration");
                 assert!(
                     self.early.insert(id, (at, success)).is_none(),
                     "duplicate early terminal"

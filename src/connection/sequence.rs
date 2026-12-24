@@ -34,10 +34,7 @@ impl SequenceRegistry {
     }
 
     pub(super) fn reserve_next(self: &Arc<Self>) -> Option<SequenceLease> {
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         loop {
             let sequence_id = state.next_automatic?;
             state.automatic_used_through = Some(sequence_id);
@@ -70,11 +67,7 @@ impl SequenceRegistry {
         }
     }
 
-    pub(super) fn reserve_batch(
-        self: &Arc<Self>,
-        base: u32,
-        count: usize,
-    ) -> Option<Vec<SequenceLease>> {
+    pub(super) fn reserve_batch(self: &Arc<Self>, base: u32, count: usize) -> Option<Vec<SequenceLease>> {
         if count > u8::MAX as usize {
             return None;
         }
@@ -88,10 +81,7 @@ impl SequenceRegistry {
             ids.push(sequence_id);
         }
 
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if ids.iter().any(|id| {
             state
                 .automatic_used_through
@@ -123,13 +113,11 @@ impl SequenceRegistry {
     }
 
     fn retire(&self, sequence_id: u32) -> bool {
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if state.automatic_used_through.is_some_and(|used_through| {
-            sequence_id >= state.automatic_start && sequence_id <= used_through
-        }) {
+        let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if state
+            .automatic_used_through
+            .is_some_and(|used_through| sequence_id >= state.automatic_start && sequence_id <= used_through)
+        {
             state.reserved.remove(&sequence_id);
             return true;
         }
@@ -159,10 +147,7 @@ fn insert_retired_sequence(retired: &mut BTreeMap<u32, u32>, sequence_id: u32) -
         .range(..=sequence_id)
         .next_back()
         .map(|(&start, &end)| (start, end));
-    let next = retired
-        .range(sequence_id..)
-        .next()
-        .map(|(&start, &end)| (start, end));
+    let next = retired.range(sequence_id..).next().map(|(&start, &end)| (start, end));
     let joins_previous = previous.is_some_and(|(_, end)| end.checked_add(1) == Some(sequence_id));
     let joins_next = next.is_some_and(|(start, _)| sequence_id.checked_add(1) == Some(start));
 

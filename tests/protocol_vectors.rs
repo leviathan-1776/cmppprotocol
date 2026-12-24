@@ -1,7 +1,6 @@
 use bytes::BytesMut;
 use cmppprotocol::{
-    CMPP_VERSION_20, CmppFrameCodec, Connect, Pdu, compute_authenticator_ismg,
-    compute_authenticator_source,
+    CMPP_VERSION_20, CmppFrameCodec, Connect, Pdu, compute_authenticator_ismg, compute_authenticator_source,
 };
 use tokio_util::codec::Decoder;
 
@@ -20,23 +19,17 @@ const ISMG_REJECTED: [u8; 16] = [
     0x84, 0xcc, 0x83, 0x18, 0x02, 0xdd, 0x62, 0x77, 0xf1, 0x10, 0x1e, 0xb3, 0xa9, 0x39, 0xe5, 0x92,
 ];
 const CONNECT_FRAME: [u8; 39] = [
-    0x00, 0x00, 0x00, 0x27, 0x00, 0x00, 0x00, 0x01, 0x01, 0x02, 0x03, 0x04, 0x39, 0x30, 0x31, 0x32,
-    0x33, 0x34, 0x1c, 0x39, 0xdf, 0x8b, 0x9c, 0x01, 0x79, 0x8a, 0x8f, 0x35, 0xc3, 0xc7, 0x85, 0xcf,
-    0x91, 0xce, 0x20, 0x06, 0x14, 0xdc, 0x45,
+    0x00, 0x00, 0x00, 0x27, 0x00, 0x00, 0x00, 0x01, 0x01, 0x02, 0x03, 0x04, 0x39, 0x30, 0x31, 0x32, 0x33, 0x34, 0x1c,
+    0x39, 0xdf, 0x8b, 0x9c, 0x01, 0x79, 0x8a, 0x8f, 0x35, 0xc3, 0xc7, 0x85, 0xcf, 0x91, 0xce, 0x20, 0x06, 0x14, 0xdc,
+    0x45,
 ];
 
 #[test]
 fn authentication_matches_independent_vectors() {
     // 同时约束十位 timestamp 的前导 0 和 CMPP 2.0 单字节 Status。
-    assert_eq!(
-        compute_authenticator_source("901234", "secret", 102_030_405),
-        SOURCE
-    );
+    assert_eq!(compute_authenticator_source("901234", "secret", 102_030_405), SOURCE);
     assert_eq!(compute_authenticator_ismg(0, &SOURCE, "secret"), ISMG_OK);
-    assert_eq!(
-        compute_authenticator_ismg(3, &SOURCE, "secret"),
-        ISMG_REJECTED
-    );
+    assert_eq!(compute_authenticator_ismg(3, &SOURCE, "secret"), ISMG_REJECTED);
 }
 
 #[test]
@@ -48,9 +41,7 @@ fn connect_wire_layout_matches_fixed_packet() {
         timestamp: 102_030_405,
     };
     assert_eq!(
-        &Pdu::Connect(connect.clone())
-            .try_encode(0x0102_0304)
-            .unwrap()[..],
+        &Pdu::Connect(connect.clone()).try_encode(0x0102_0304).unwrap()[..],
         &CONNECT_FRAME
     );
     let mut bytes = BytesMut::from(&CONNECT_FRAME[..]);

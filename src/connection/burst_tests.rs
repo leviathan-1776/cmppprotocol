@@ -71,10 +71,7 @@ async fn queued_gate_and_depth(drop_consumer: bool) {
             Poll::Ready(())
         })
         .await;
-        assert!(matches!(
-            public_rx.try_recv(),
-            Err(mpsc::error::TryRecvError::Empty)
-        ));
+        assert!(matches!(public_rx.try_recv(), Err(mpsc::error::TryRecvError::Empty)));
         // 包括 dispatcher 当前工单、已批量取出的本地工单及 Terminal；全部仍须计数。
         assert_eq!(depth.current.load(Ordering::SeqCst), 97);
         if drop_consumer {
@@ -153,10 +150,8 @@ async fn responded_writer_close_case(reject_response_event: bool) {
         {
             let mut pending = conn.inner.pending_submits.write();
             // 独立 attempt 固定“实际 writer 尚未收尾”的状态，避免依赖 sleep 或网络时序。
-            pending.get_mut(&responded).unwrap().state =
-                SubmitAttemptState::Writing { attempt: 123 };
-            pending.get_mut(&unanswered).unwrap().state =
-                SubmitAttemptState::Writing { attempt: 123 };
+            pending.get_mut(&responded).unwrap().state = SubmitAttemptState::Writing { attempt: 123 };
+            pending.get_mut(&unanswered).unwrap().state = SubmitAttemptState::Writing { attempt: 123 };
         }
         if reject_response_event {
             conn.inner.seal_event_admission();
@@ -178,18 +173,12 @@ async fn responded_writer_close_case(reject_response_event: bool) {
         } else {
             vec![(responded, true), (unanswered, false)]
         };
-        assert_eq!(
-            terminals, expected,
-            "已由响应路径接管的请求不能追加关闭终态"
-        );
+        assert_eq!(terminals, expected, "已由响应路径接管的请求不能追加关闭终态");
         assert!(conn.inner.pending_submits.read().is_empty());
         assert_eq!(conn.inner.sequence_registry.reserved_count(), 0);
         assert_eq!(conn.metrics().submits_in_flight, 0);
         assert_eq!(conn.metrics().submit_responses, 1);
-        assert_eq!(
-            conn.metrics().events_dropped,
-            u64::from(reject_response_event)
-        );
+        assert_eq!(conn.metrics().events_dropped, u64::from(reject_response_event));
         conn.close().await;
         server.await.unwrap();
     })

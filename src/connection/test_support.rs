@@ -23,10 +23,7 @@ pub(super) async fn accept_login(
         authenticator_ismg: compute_authenticator_ismg(0, &connect.authenticator_source, "secret"),
         version: CMPP_VERSION_20,
     });
-    write
-        .write_all(&response.encode(login.sequence_id))
-        .await
-        .unwrap();
+    write.write_all(&response.encode(login.sequence_id)).await.unwrap();
     (frames, write)
 }
 

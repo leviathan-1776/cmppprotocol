@@ -1,18 +1,30 @@
 use crate::{Submit, decode_msg_content};
 
+/// 从上行 SUBMIT 的 UDH 中解析出的长短信分片信息。
+///
+/// 支持 8 位和 16 位引用号的拼接信息元素（IEI `0x00` / `0x08`）。当 UDH 无法解析、
+/// 不含受支持的拼接元素或片号越界时，[`SubmitRequest::fragment`] 为 `None`，原始
+/// `msg_content` 保留在 `submit` 中。
 #[derive(Debug, Clone, Copy)]
 pub struct Fragment {
+    /// 长短信引用号（8 位 IE 扩展到 `u16`，16 位 IE 保持原值）。
     pub reference: u16,
+    /// 总分片数。
     pub total: u8,
+    /// 当前片号，从 1 开始。
     pub number: u8,
 }
 
 /// 每个 SUBMIT 单独交给业务层，长短信按片返回。
 #[derive(Debug)]
 pub struct SubmitRequest {
+    /// 客户端请求的序列号，应答时沿用以关联 SUBMIT_RESP。
     pub sequence_id: u32,
+    /// 原始 SUBMIT PDU（保留原始 `msg_content`、`tp_udhi` 和 `msg_fmt` 等字段）。
     pub submit: Box<Submit>,
+    /// 从 UDH 解析出的分片信息；非长短信、未设置 UDH 或 UDH 不受支持时为 `None`。
     pub fragment: Option<Fragment>,
+    /// 按 `submit.msg_fmt` 解码并已剥离受支持 UDH 前缀后的正文；解码采用有损策略。
     pub content: String,
 }
 

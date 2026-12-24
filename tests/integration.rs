@@ -9,9 +9,7 @@ use std::time::Duration;
 mod task_support;
 
 use cmppprotocol::pdu::{ConnectResp, Deliver, SubmitResp, compute_authenticator_ismg};
-use cmppprotocol::{
-    CmppConfig, CmppConnection, CmppHeader, CmppProtocolParams, Error, Event, Pdu, SubmitOptions,
-};
+use cmppprotocol::{CmppConfig, CmppConnection, CmppHeader, CmppProtocolParams, Error, Event, Pdu, SubmitOptions};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::net::TcpStream;
@@ -87,9 +85,7 @@ async fn connect_submit_and_receive_report() {
             authenticator_ismg: ismg,
             version: 0x20,
         });
-        sock.write_all(resp.encode(h.sequence_id).as_ref())
-            .await
-            .unwrap();
+        sock.write_all(resp.encode(h.sequence_id).as_ref()).await.unwrap();
 
         // 期望收到 SUBMIT，并回复 SUBMIT_RESP。
         let (h2, body2) = read_submit(&mut sock).await;
@@ -99,9 +95,7 @@ async fn connect_submit_and_receive_report() {
         };
         assert_eq!(submit.dest_terminal_ids, vec!["13800138000".to_string()]);
         let sr = Pdu::SubmitResp(SubmitResp { msg_id, result: 0 });
-        sock.write_all(sr.encode(h2.sequence_id).as_ref())
-            .await
-            .unwrap();
+        sock.write_all(sr.encode(h2.sequence_id).as_ref()).await.unwrap();
 
         // 推送 status report（server 主动发起的 DELIVER）。
         let deliver = Pdu::Deliver(Deliver {
@@ -132,9 +126,7 @@ async fn connect_submit_and_receive_report() {
         protocol_params: CmppProtocolParams::default(),
     };
 
-    let conn = CmppConnection::connect(config)
-        .await
-        .expect("connect 应成功");
+    let conn = CmppConnection::connect(config).await.expect("connect 应成功");
     let mut events = conn.take_events().await.expect("events 首次可用");
 
     let opts = SubmitOptions::new("SVC", "901234", "10690001", "13800138000");
@@ -175,10 +167,7 @@ async fn connect_submit_and_receive_report() {
             break;
         }
     }
-    assert!(
-        got_resp && got_report,
-        "应同时收到 SubmitResp 和 Deliver report"
-    );
+    assert!(got_resp && got_report, "应同时收到 SubmitResp 和 Deliver report");
 
     let metrics = conn.metrics();
     assert_eq!(metrics.submit_responses, 1);
@@ -210,8 +199,7 @@ async fn configured_writer_limits_preserve_frames_and_metrics() {
 }
 
 async fn verify_pipelined_submits(params: CmppProtocolParams) {
-    let single_frame_batches =
-        params.write_batch_max_frames == 1 || params.write_batch_max_bytes == 1;
+    let single_frame_batches = params.write_batch_max_frames == 1 || params.write_batch_max_bytes == 1;
     // 一次性入队 10 条消息，服务端按序读取
     // 10 个 SUBMIT 并逐条回复，验证批量写出不破坏帧顺序与 sequence 关联。
     const N: usize = 10;
@@ -231,9 +219,7 @@ async fn verify_pipelined_submits(params: CmppProtocolParams) {
             authenticator_ismg: ismg,
             version: 0x20,
         });
-        sock.write_all(resp.encode(h.sequence_id).as_ref())
-            .await
-            .unwrap();
+        sock.write_all(resp.encode(h.sequence_id).as_ref()).await.unwrap();
 
         let mut sequences = Vec::with_capacity(N);
         for _ in 0..N {
@@ -259,19 +245,13 @@ async fn verify_pipelined_submits(params: CmppProtocolParams) {
         protocol_params: params,
     };
 
-    let conn = CmppConnection::connect(config)
-        .await
-        .expect("connect 应成功");
+    let conn = CmppConnection::connect(config).await.expect("connect 应成功");
     let mut events = conn.take_events().await.expect("events 首次可用");
 
     let opts = SubmitOptions::new("SVC", "901234", "10690001", "13800138000");
     let mut all_seq_ids = Vec::new();
     for _ in 0..N {
-        all_seq_ids.extend(
-            conn.submit(&opts, "batch", None)
-                .await
-                .expect("submit 应成功"),
-        );
+        all_seq_ids.extend(conn.submit(&opts, "batch", None).await.expect("submit 应成功"));
     }
     assert_eq!(all_seq_ids.len(), N);
 
@@ -283,9 +263,7 @@ async fn verify_pipelined_submits(params: CmppProtocolParams) {
             .expect("event channel 应保持打开");
         match event {
             Event::SubmitResp {
-                sequence_id,
-                result: 0,
-                ..
+                sequence_id, result: 0, ..
             } => received.push(sequence_id),
             other => panic!("收到非预期 event: {:?}", other),
         }
@@ -327,9 +305,7 @@ async fn disconnect_publishes_submit_dropped() {
             authenticator_ismg: ismg,
             version: 0x20,
         });
-        sock.write_all(resp.encode(h.sequence_id).as_ref())
-            .await
-            .unwrap();
+        sock.write_all(resp.encode(h.sequence_id).as_ref()).await.unwrap();
 
         let _ = read_submit(&mut sock).await;
         // 显式关闭：客户端应收到 EOF 而不是任何响应。
@@ -345,9 +321,7 @@ async fn disconnect_publishes_submit_dropped() {
         protocol_params: CmppProtocolParams::default(),
     };
 
-    let conn = CmppConnection::connect(config)
-        .await
-        .expect("connect 应成功");
+    let conn = CmppConnection::connect(config).await.expect("connect 应成功");
     let mut events = conn.take_events().await.expect("events 首次可用");
 
     let opts = SubmitOptions::new("SVC", "901234", "10690001", "13800138000");
@@ -405,9 +379,7 @@ async fn partial_submit_and_graceful_close_dropped() {
             authenticator_ismg: ismg,
             version: 0x20,
         });
-        sock.write_all(resp.encode(h.sequence_id).as_ref())
-            .await
-            .unwrap();
+        sock.write_all(resp.encode(h.sequence_id).as_ref()).await.unwrap();
         let _ = read_submit(&mut sock).await;
         tokio::time::sleep(Duration::from_secs(30)).await;
     });
@@ -426,9 +398,7 @@ async fn partial_submit_and_graceful_close_dropped() {
             ..CmppProtocolParams::default()
         },
     };
-    let conn = CmppConnection::connect(config)
-        .await
-        .expect("connect 应成功");
+    let conn = CmppConnection::connect(config).await.expect("connect 应成功");
     let mut events = conn.take_events().await.expect("events 首次可用");
 
     let submit_conn = conn.clone();
@@ -468,11 +438,7 @@ async fn partial_submit_and_graceful_close_dropped() {
     let closed = tokio::time::timeout(Duration::from_secs(2), events.recv())
         .await
         .expect("recv 不应挂起");
-    assert!(
-        closed.is_none(),
-        "优雅关闭后事件通道应结束，实际收到 {:?}",
-        closed
-    );
+    assert!(closed.is_none(), "优雅关闭后事件通道应结束，实际收到 {:?}", closed);
     assert_eq!(conn.metrics().submits_in_flight, 0);
 
     task_support::finish(server, true).await;
@@ -493,9 +459,7 @@ async fn rejects_bad_authenticator() {
             authenticator_ismg: [0xAB; 16],
             version: 0x20,
         });
-        sock.write_all(resp.encode(h.sequence_id).as_ref())
-            .await
-            .unwrap();
+        sock.write_all(resp.encode(h.sequence_id).as_ref()).await.unwrap();
         tokio::time::sleep(Duration::from_millis(200)).await;
     });
 
@@ -508,10 +472,7 @@ async fn rejects_bad_authenticator() {
         protocol_params: CmppProtocolParams::default(),
     };
 
-    let err = CmppConnection::connect(config)
-        .await
-        .err()
-        .expect("应拒绝连接");
+    let err = CmppConnection::connect(config).await.err().expect("应拒绝连接");
     assert!(matches!(err, cmppprotocol::Error::AuthenticatorMismatch));
     task_support::finish(server, false).await;
 }
@@ -545,9 +506,7 @@ async fn verify_large_window_teardown(stall_consumer: bool) {
             authenticator_ismg: ismg,
             version: 0x20,
         });
-        sock.write_all(resp.encode(h.sequence_id).as_ref())
-            .await
-            .unwrap();
+        sock.write_all(resp.encode(h.sequence_id).as_ref()).await.unwrap();
 
         // 读完全部 N 个 SUBMIT（不回复任何 SUBMIT_RESP），然后断开。
         for _ in 0..N {
@@ -570,19 +529,13 @@ async fn verify_large_window_teardown(stall_consumer: bool) {
             ..CmppProtocolParams::default()
         },
     };
-    let conn = CmppConnection::connect(config)
-        .await
-        .expect("connect 应成功");
+    let conn = CmppConnection::connect(config).await.expect("connect 应成功");
     let mut events = conn.take_events().await.expect("events 首次可用");
 
     let opts = SubmitOptions::new("SVC", "901234", "10690001", "13800138000");
     let mut submitted = Vec::new();
     for _ in 0..N {
-        submitted.extend(
-            conn.submit(&opts, "flood", None)
-                .await
-                .expect("submit 应成功"),
-        );
+        submitted.extend(conn.submit(&opts, "flood", None).await.expect("submit 应成功"));
     }
     assert_eq!(submitted.len(), N);
 
@@ -625,21 +578,14 @@ async fn verify_large_window_teardown(stall_consumer: bool) {
     if stall_consumer {
         assert!(dropped.len() < N, "停滞消费者允许缺失终态");
         assert!(dropped.windows(2).all(|pair| pair[0] != pair[1]));
-        assert!(
-            dropped
-                .iter()
-                .all(|seq| submitted.binary_search(seq).is_ok())
-        );
+        assert!(dropped.iter().all(|seq| submitted.binary_search(seq).is_ok()));
         assert_eq!(metrics.events_dropped, (N - dropped.len()) as u64);
     } else {
         assert_eq!(dropped, submitted, "每个在途 seq 都应收到 SubmitDropped");
         assert_eq!(metrics.events_dropped, 0, "正常消费时终态事件不应丢弃");
     }
     assert_eq!(metrics.submits_in_flight, 0);
-    assert!(
-        events.recv().await.is_none(),
-        "Disconnected 后不应有额外终态"
-    );
+    assert!(events.recv().await.is_none(), "Disconnected 后不应有额外终态");
     task_support::finish(server, false).await;
 }
 
@@ -664,9 +610,7 @@ async fn udh_reference_exhaustion_is_retryable() {
             authenticator_ismg: ismg,
             version: 0x20,
         });
-        sock.write_all(resp.encode(h.sequence_id).as_ref())
-            .await
-            .unwrap();
+        sock.write_all(resp.encode(h.sequence_id).as_ref()).await.unwrap();
         // 不读 SUBMIT、不回复：让所有 segment 停留在途，UDH reference 无法释放。
         tokio::time::sleep(Duration::from_secs(30)).await;
     });
@@ -685,9 +629,7 @@ async fn udh_reference_exhaustion_is_retryable() {
             ..CmppProtocolParams::default()
         },
     };
-    let conn = CmppConnection::connect(config)
-        .await
-        .expect("connect 应成功");
+    let conn = CmppConnection::connect(config).await.expect("connect 应成功");
 
     let opts = SubmitOptions::new("UDHPOOL", "901234", "10690009", "13800138009");
     let mut accepted_segments = 0usize;
@@ -731,16 +673,10 @@ async fn submit_timeout_counts_complete_writes_including_first() {
                 };
                 let resp = Pdu::ConnectResp(ConnectResp {
                     status: 0,
-                    authenticator_ismg: compute_authenticator_ismg(
-                        0,
-                        &connect.authenticator_source,
-                        SECRET,
-                    ),
+                    authenticator_ismg: compute_authenticator_ismg(0, &connect.authenticator_source, SECRET),
                     version: 0x20,
                 });
-                sock.write_all(resp.encode(header.sequence_id).as_ref())
-                    .await
-                    .unwrap();
+                sock.write_all(resp.encode(header.sequence_id).as_ref()).await.unwrap();
                 loop {
                     // 读取完整帧但不返回 SUBMIT_RESP，继续应答心跳。
                     let frame = read_submit(&mut sock).await;
@@ -767,10 +703,7 @@ async fn submit_timeout_counts_complete_writes_including_first() {
             let opts = SubmitOptions::new("SVC", "901234", "10690001", "13800138000");
             let seqs = conn.submit(&opts, "timeout", None).await.unwrap();
             match events.recv().await.unwrap() {
-                Event::SubmitTimeout {
-                    sequence_id,
-                    attempts,
-                } => {
+                Event::SubmitTimeout { sequence_id, attempts } => {
                     assert_eq!(sequence_id, seqs[0]);
                     assert_eq!(attempts, expected_attempts);
                 }
@@ -793,10 +726,7 @@ async fn submit_timeout_counts_complete_writes_including_first() {
             assert_eq!(metrics.submits_in_flight, 0);
             task_support::finish(server, true).await;
             while let Some(event) = events.recv().await {
-                assert!(
-                    matches!(event, Event::Disconnected(_)),
-                    "不得重复发布分片终态"
-                );
+                assert!(matches!(event, Event::Disconnected(_)), "不得重复发布分片终态");
             }
         })
         .await

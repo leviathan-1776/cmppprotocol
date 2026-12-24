@@ -9,10 +9,7 @@ fn single_part_boundary_and_mixed_unicode_reassemble_exactly() {
         ("a".repeat(141), Some(2)),
         ("中".repeat(70), Some(1)),
         ("中".repeat(71), Some(2)),
-        (
-            format!("{}😀中A{}", "中".repeat(66), "😀A中".repeat(60)),
-            None,
-        ),
+        (format!("{}😀中A{}", "中".repeat(66), "😀A中".repeat(60)), None),
     ] {
         let parts = try_split_content(&text).unwrap();
         // 混合字符主要验证字符边界与精确重组，不依赖估算出的分片数量。
@@ -20,9 +17,7 @@ fn single_part_boundary_and_mixed_unicode_reassemble_exactly() {
             assert_eq!(parts.len(), expected);
         }
         let mut restored = String::new();
-        let reference = parts
-            .first()
-            .and_then(|p| (p.tp_udhi == 1).then(|| p.content[3]));
+        let reference = parts.first().and_then(|p| (p.tp_udhi == 1).then(|| p.content[3]));
         for (i, part) in parts.iter().enumerate() {
             assert!(part.content.len() <= 140);
             assert_eq!(part.pk_total as usize, parts.len());
@@ -46,10 +41,7 @@ fn multipart_count_accepts_255_and_rejects_256() {
     for (unit, per_part) in [("a", 134), ("中", 67)] {
         let maximum = unit.repeat(per_part * 255);
         assert_eq!(try_split_content(&maximum).unwrap().len(), 255);
-        assert!(matches!(
-            try_split_content(&(maximum + unit)),
-            Err(Error::Config(_))
-        ));
+        assert!(matches!(try_split_content(&(maximum + unit)), Err(Error::Config(_))));
     }
 }
 
@@ -57,17 +49,9 @@ fn multipart_count_accepts_255_and_rejects_256() {
 fn short_submit_preserves_validation_errors() {
     let valid = SubmitOptions::new("SVC", "901234", "10690001", "13800138000");
     assert!(valid.try_build_short_submit("hello").unwrap().is_some());
-    assert!(
-        valid
-            .try_build_short_submit(&"a".repeat(141))
-            .unwrap()
-            .is_none()
-    );
+    assert!(valid.try_build_short_submit(&"a".repeat(141)).unwrap().is_none());
     let invalid = SubmitOptions::new("service-too-long", "901234", "10690001", "13800138000");
-    assert!(matches!(
-        invalid.try_build_short_submit("hello"),
-        Err(Error::Config(_))
-    ));
+    assert!(matches!(invalid.try_build_short_submit("hello"), Err(Error::Config(_))));
     assert!(invalid.build_short_submit("hello").is_none());
 }
 

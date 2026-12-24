@@ -29,7 +29,7 @@ pub struct CmppProtocolParams {
     /// 公开事件通道持续背压的等待预算（毫秒），默认 1000；不等于整个关闭流程时限。
     pub event_backpressure_timeout_ms: u64,
     /// 普通 event spool 容量，1..=16384；实际至少为 ceil(window_size / 128)。
-    /// 另保留 2 个紧急槽。容量按 spool item 计，拆连批次含多个事件。
+    /// 额外预留 emergency 工单槽和 Terminal 槽各 1 个。容量按 spool item 计，拆连批次含多个事件。
     pub event_spool_capacity: usize,
     /// 每批最多写出的帧数，1..=16384，默认 64。
     pub write_batch_max_frames: usize,
@@ -146,12 +146,7 @@ impl CmppConfig {
     /// 创建 CMPP 2.0 配置，协议参数采用 [`CmppProtocolParams::default`]。
     ///
     /// 端口使用 `u16`；账号等字段仍在连接前统一校验。
-    pub fn new(
-        host: impl Into<String>,
-        port: u16,
-        account: impl Into<String>,
-        password: impl Into<String>,
-    ) -> Self {
+    pub fn new(host: impl Into<String>, port: u16, account: impl Into<String>, password: impl Into<String>) -> Self {
         Self {
             host: host.into(),
             port: i32::from(port),

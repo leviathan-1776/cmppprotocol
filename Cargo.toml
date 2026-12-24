@@ -1,6 +1,6 @@
 [package]
 name = "cmppprotocol"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2024"
 rust-version = "1.85"
 description = "CMPP 2.0 client and server protocol library"
@@ -16,7 +16,17 @@ include = [
     "Cargo.toml",
     "Cargo.lock",
     "README.md",
+    "CHANGELOG.md",
+    "CONTRIBUTING.md",
+    "SECURITY.md",
+    "SUPPORT.md",
+    "GLOSSARY.md",
     "LICENSE",
+    "docs/architecture.md",
+    "docs/releasing.md",
+    "docs/testing.md",
+    "docs/performance.md",
+    "docs/guide/**",
 ]
 keywords = ["cmpp", "sms", "protocol", "tokio", "codec"]
 categories = ["network-programming", "asynchronous"]

@@ -51,11 +51,7 @@ impl Inner {
     }
 
     /// 只有 reader 使用此等待器；准入检查和实际入队仍在同一个锁内完成。
-    async fn admit_reader_event<T>(
-        &self,
-        started_at: Instant,
-        mut attempt: impl FnMut(bool) -> Option<T>,
-    ) -> T {
+    async fn admit_reader_event<T>(&self, started_at: Instant, mut attempt: impl FnMut(bool) -> Option<T>) -> T {
         if let Some(result) = attempt(false) {
             return result;
         }
@@ -177,9 +173,7 @@ impl Inner {
                                 backoff = (backoff * 2).min(Duration::from_millis(100));
                             }
                             Err(mpsc::error::TrySendError::Closed(_)) => {
-                                log::error!(
-                                    "CMPP event dispatcher 已退出，无法发布 connection 终态"
-                                );
+                                log::error!("CMPP event dispatcher 已退出，无法发布 connection 终态");
                                 return;
                             }
                         }

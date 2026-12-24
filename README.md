@@ -1,11 +1,18 @@
 # cmppprotocol
 
-基于 Rust 和 Tokio 的 CMPP 2.0 协议库。客户端（SP）使用 `CmppConnection`，服务端（ISMG）使用 `server::ServerConnection`。
+基于 Rust 和 Tokio 的 CMPP 2.0 协议库。客户端（SP）使用 `CmppConnection`，Mock 服务端（ISMG，仅用于测试和本地联调）使用 `server::ServerConnection`。CMPP 2.0 使用明文 TCP，生产部署需自行保护网络链路，详见 [安全策略](SECURITY.md)。
+
+## 相关文档
+
+- [用户指南](docs/guide/README.md)：客户端生命周期、短信提交与编码、状态报告、配置、Mock 服务端与兼容性
+- [架构说明](docs/architecture.md)
+- [贡献指南](CONTRIBUTING.md) · [测试说明](docs/testing.md) · [性能与基准](docs/performance.md)
+- [变更记录](CHANGELOG.md) · [发布流程](docs/releasing.md) · [安全策略](SECURITY.md) · [支持说明](SUPPORT.md) · [术语表](GLOSSARY.md)
 
 ## 功能概览
 
 - 支持 CMPP 2.0 客户端登录和连接管理。
-- 提供 Mock 服务端，支持登录认证、提交应答、上行短信和状态报告。
+- 提供 Mock 服务端（仅用于测试和本地联调），支持登录认证、提交应答、上行短信和状态报告。
 - 支持发送普通短信和长短信。
 - 支持 ASCII、UCS2 编码以及中文短信。
 - 支持接收短信上行（MO）和状态报告（Report）。
@@ -25,10 +32,10 @@
 ```toml
 [dependencies]
 cmppprotocol = { path = "../cmppprotocol" }
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync", "time"] }
 ```
 
-如果使用已发布的 crate，也可以将 `path` 替换为对应的版本号。
+如果使用已发布的 crate，也可以将 `path` 替换为对应的版本号。直接复用本仓库 [Mock 服务端示例](examples/mock_server.rs) 生成报告时间时，还需要添加 `jiff = { version = "1", default-features = false, features = ["std"] }`。
 
 ## 快速开始
 
@@ -106,7 +113,7 @@ match connection.close_with_timeout(std::time::Duration::from_secs(10)).await {
 
 `CmppConfig` 的普通和详细 `Debug` 输出均会将密码替换为 `<redacted>`。
 
-可用 `CmppConfig::new(host, port, account, password)` 创建默认的 CMPP 2.0 配置；该入口的端口类型为 `u16`，协议参数采用默认值。
+可用 `CmppConfig::new(host, port, account, password)` 创建默认的 CMPP 2.0 配置；该入口的端口类型为 `u16`，协议参数采用默认值。`CmppProtocolParams` 各字段的默认值、取值范围和调优建议见 [配置参考](docs/guide/configuration.md)；连接生命周期与事件消费建议见 [客户端指南](docs/guide/client.md)。
 
 ## 使用建议
 
@@ -118,95 +125,15 @@ match connection.close_with_timeout(std::time::Duration::from_secs(10)).await {
 
 ## Mock 服务端接入
 
-服务端用于测试 CMPP 2.0 客户端。业务层监听 TCP，每条连接启动一个 Tokio 任务，同一网关共享一个消息标识生成器。下面的业务示例按需返回状态报告，并在登录后每分钟模拟一次上行短信。示例使用 `jiff` 生成报告时间，实际接入时可沿用业务项目的时间库。
+> **仅用于测试与本地联调，不用于生产环境。** Mock 服务端不支持 TLS、限流、提交去重、持久化、在途窗口和超时重发，也不应直接暴露到公网。
 
-```rust
-use cmppprotocol::{DeliverReport, MsgIdGenerator, Result};
-use cmppprotocol::encoding::SmsEncoding;
-use cmppprotocol::server::{MoMessage, ServerConnection, ServerEvent};
-use std::{collections::HashMap, sync::Arc};
-use tokio::net::{TcpListener, TcpStream};
-use tokio::time::{Duration, Instant, interval_at};
+服务端用于测试 CMPP 2.0 客户端。业务层监听 TCP，每条连接启动一个 Tokio 任务，同一网关共享一个消息标识生成器。完整可编译示例见 [examples/mock_server.rs](examples/mock_server.rs)，运行方式：
 
-async fn run(listener: TcpListener, accounts: HashMap<String, String>) -> Result<()> {
-    let accounts = Arc::new(accounts);
-    let ids = Arc::new(MsgIdGenerator::new(1001)?);
-    loop {
-        let (stream, peer) = listener.accept().await?;
-        let accounts = accounts.clone();
-        let ids = ids.clone();
-        tokio::spawn(async move {
-            if let Err(err) = serve(stream, &accounts, &ids).await {
-                eprintln!("{peer} {err}");
-            }
-        });
-    }
-}
-
-async fn serve(
-    stream: TcpStream,
-    accounts: &HashMap<String, String>,
-    ids: &MsgIdGenerator,
-) -> Result<()> {
-    let login = ServerConnection::accept(stream).await?;
-    let Some(password) = accounts.get(login.source_addr()) else {
-        return login.reject(2).await;
-    };
-    if !login.verify_password(password) {
-        return login.reject(3).await;
-    }
-    let mut conn = login.approve(Some(password)).await?;
-    let period = Duration::from_secs(60);
-    let mut mo_timer = interval_at(Instant::now() + period, period);
-    loop {
-        let event = tokio::select! {
-            event = conn.next_event() => event?,
-            _ = mo_timer.tick() => {
-                conn.send_mo(MoMessage {
-                    src_terminal_id: "13800138000".into(),
-                    dest_id: "10690001".into(),
-                    service_id: "MO".into(),
-                    content: "测试上行".into(),
-                    encoding: SmsEncoding::Ucs2,
-                }, ids).await?;
-                continue;
-            }
-        };
-        let Some(event) = event else { break };
-        match event {
-            ServerEvent::Submit(request) => {
-                let msg_id = ids.next();
-                let result = 0; // 示例模拟受理成功
-                conn.respond(&request, msg_id, result).await?;
-
-                let submit = &request.submit;
-                if result == 0 && submit.registered_delivery == 1 {
-                    let now = jiff::Timestamp::now()
-                        .to_zoned_datetime(jiff::tz::TimeZone::fixed(jiff::tz::offset(8)))
-                        .strftime("%y%m%d%H%M").to_string();
-                    for dest in &submit.dest_terminal_ids {
-                        let report = DeliverReport {
-                            msg_id,
-                            stat: "DELIVRD".into(),
-                            submit_time: now.clone(),
-                            done_time: now.clone(),
-                            dest_terminal_id: dest.clone(),
-                            smsc_sequence: 0,
-                        };
-                        conn.send_report(report, &submit.src_id, &submit.service_id).await?;
-                    }
-                }
-            }
-            ServerEvent::DeliverResp { sequence_id, result, .. } => {
-                println!("下发应答 seq={sequence_id} result={result}");
-            }
-        }
-    }
-    Ok(())
-}
+```bash
+cargo run --example mock_server -- 127.0.0.1:7890 123456 mock
 ```
 
-应答结果码、失败比例、报告状态和上行定时器由 cmppserver 等业务层决定。协议库只负责收发和编解码。`respond(&request, msg_id, result)` 借用请求，应答后仍可读取原始 `submit`、解码正文 `content` 和分片信息 `fragment`。同一请求重传会再次交给业务层。
+示例默认账号为 `123456` / `mock`，受理 SUBMIT 后返回成功响应和 `DELIVRD` 状态报告，并在每次受理后发送一条 UCS2 上行短信。示例采用单任务顺序循环，避免在 `tokio::select!` 中取消 `next_event()`；如果业务需要定时下发或其他异步工作，应在业务层排队并保持连接所有权，详见 [Mock 服务端指南](docs/guide/server.md) 的取消安全说明。应答结果码、失败比例和报告状态由业务层决定，协议库只负责收发和编解码。`respond(&request, msg_id, result)` 借用请求，应答后仍可读取原始 `submit`、解码正文 `content` 和分片信息 `fragment`。同一请求重传会再次交给业务层。
 
 - `next_event()` 自动应答心跳和对端关闭，返回 `None` 时结束循环。主动关闭可调用 `conn.close().await`。
 - `send_report` 沿用原受理的消息标识。标准状态可用 `DELIVRD`、`UNDELIV` 等，模拟自定义网关时也可传 `ERR:01`。描述状态的 `stat` 最多 7 个 ASCII 字节，不能包含 NUL。
@@ -214,9 +141,11 @@ async fn serve(
 - 下发方法直接写入 TCP，返回序列号。对端应答由后续 `next_event()` 返回。一个连接内顺序处理，业务层应尽快返回事件循环。
 - Mock 服务端不做提交去重、自动业务应答、窗口控制或超时重发。客户端原有机制保持不变。
 
+更完整的流程、限制和生产边界见 [Mock 服务端指南](docs/guide/server.md)。
+
 ### 免认证登录联调
 
-本地 `cmppserver` 收到合法的 CMPP 2.0 CONNECT 后直接调用 `login.approve(None)`，不校验账号密码，返回的 `AuthenticatorISMG` 为全零。Client 默认会校验这个摘要，因此仅在连接免认证 Mock 服务时关闭网关校验。
+本地 Mock 收到合法的 CMPP 2.0 CONNECT 后可直接调用 `login.approve(None)`（跳过 `verify_password`），返回的 `AuthenticatorISMG` 为全零。客户端默认会校验这个摘要，因此仅在连接免认证 Mock 服务时关闭网关校验：
 
 ```rust
 use cmppprotocol::CmppConfig;
@@ -225,7 +154,9 @@ let mut config = CmppConfig::new("127.0.0.1", 7890, "123456", "mock");
 config.protocol_params.verify_authenticator = false;
 ```
 
-Client 仍会检查本地配置。账号需为 1～6 字节的 ASCII 字符串且不能包含 NUL，密码不能为空。连接正常认证的网关时保留默认校验。
+> 关闭 `verify_authenticator` 会接受全零或伪造的 `AuthenticatorISMG`，只应在可信隔离网络或本地 Mock 联调时使用，面向真实网关请保留默认的 `true`。CMPP 2.0 使用明文 TCP，请通过网络隔离、防火墙或 VPN 保护连接，详见 [安全策略](SECURITY.md)。
+
+客户端仍会检查本地配置。账号需为 1～6 字节的 ASCII 字符串且不能包含 NUL，密码不能为空。连接正常认证的网关时保留默认校验。
 
 ## 项目范围
 
@@ -237,6 +168,8 @@ Client 仍会检查本地配置。账号需为 1～6 字节的 ASCII 字符串�
 - 业务层的短信模板、计费和消息幂等服务。
 
 ## 开发检查
+
+开发与贡献约定见 [CONTRIBUTING.md](CONTRIBUTING.md)，测试组织和覆盖率说明见 [测试说明](docs/testing.md)，基准与压测方法见 [性能与基准](docs/performance.md)。
 
 GitHub Actions 在 Linux 和 Windows 上检查库、运行 Clippy 和测试；格式检查为阻断项。
 独立任务使用 Rust 1.85.0 验证最低支持版本，并使用固定版本的 `cargo-llvm-cov` 生成 HTML、LCOV 和按文件统计的覆盖率摘要，报告保存在 `source-coverage` 构件中。
@@ -251,7 +184,7 @@ SUBMIT、DELIVER 和 CONNECT 的定长文本字段按字节长度校验，并拒
 
 ## API 兼容策略
 
-0.1.x 优先新增构造函数、`try_*` 入口和内部组件，保留既有枚举匹配方式与结构体构造方式。为 `Event`、`Error` 补加 `#[non_exhaustive]`、新增其变体或改变公开字段，均按破坏性变更安排到后续不兼容版本，并提供迁移说明；本轮不直接改变这些类型。新增的可扩展类型从首次公开时使用 `#[non_exhaustive]`，例如 `CloseError`。
+0.1.x 优先新增构造函数、`try_*` 入口和内部组件，保留既有枚举匹配方式与结构体构造方式。为 `Event`、`Error` 补加 `#[non_exhaustive]`、新增其变体或改变公开字段，均按破坏性变更安排到后续不兼容版本，并提供迁移说明；本轮不直接改变这些类型。可扩展的新类型应尽量从首次公开时使用 `#[non_exhaustive]`（例如 `CloseError`）；当前 Mock 服务端公开结构与枚举尚未标记，后续为其新增字段或变体按不兼容变更处理。
 
 ## 许可证
 
