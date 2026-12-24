@@ -1,21 +1,22 @@
 # cmppprotocol
 
-一个基于 Rust 和 Tokio 的 CMPP 2.0 客户端协议库，用于通过 TCP 长连接连接短信网关（ISMG），发送短信并接收短信上行和状态报告。
+基于 Rust 和 Tokio 的 CMPP 2.0 协议库。客户端（SP）使用 `CmppConnection`，服务端（ISMG）使用 `server::ServerConnection`。
 
 ## 功能概览
 
 - 支持 CMPP 2.0 客户端登录和连接管理。
+- 提供 Mock 服务端，支持登录认证、提交应答、上行短信和状态报告。
 - 支持发送普通短信和长短信。
 - 支持 ASCII、UCS2 编码以及中文短信。
 - 支持接收短信上行（MO）和状态报告（Report）。
 - 通过事件接收发送结果、上行消息、状态报告和连接状态变化。
-- 自动处理心跳、连接关闭以及发送响应超时。
+- 客户端自动处理心跳、连接关闭以及发送响应超时。
 
 ## 环境要求
 
 - Rust 1.85 或更高版本
 - 支持 Tokio 的异步运行时
-- 可访问 CMPP 2.0 ISMG 网关
+- 客户端需要可访问的 CMPP 2.0 网关，服务端由业务层提供已接受的 TCP 连接
 
 ## 添加依赖
 
@@ -92,13 +93,13 @@ match connection.close_with_timeout(std::time::Duration::from_secs(10)).await {
 
 `CmppConfig` 主要包含以下信息：
 
-| 字段 | 说明 |
-| --- | --- |
-| `host` | ISMG 主机地址 |
-| `port` | ISMG 端口 |
-| `account` | SP 账号 |
-| `password` | SP 密码 |
-| `version` | CMPP 协议版本，CMPP 2.0 使用 `CMPP_VERSION_20` |
+| 字段              | 说明                                                   |
+| ----------------- | ------------------------------------------------------ |
+| `host`            | ISMG 主机地址                                          |
+| `port`            | ISMG 端口                                              |
+| `account`         | SP 账号                                                |
+| `password`        | SP 密码                                                |
+| `version`         | CMPP 协议版本，CMPP 2.0 使用 `CMPP_VERSION_20`         |
 | `protocol_params` | 协议连接参数，通常使用 `CmppProtocolParams::default()` |
 
 登录失败、配置错误、网络错误和协议解析错误都会通过 `Result` 或事件返回，调用方应记录错误并根据错误类型决定是否重连。
@@ -115,18 +116,127 @@ match connection.close_with_timeout(std::time::Duration::from_secs(10)).await {
 4. 断线后重新创建连接并重新登录，不要继续使用已经关闭的连接。
 5. 对状态报告和短信上行做好幂等处理，因为网关可能在重连后再次推送未确认消息。
 
+## Mock 服务端接入
+
+服务端用于测试 CMPP 2.0 客户端。业务层监听 TCP，每条连接启动一个 Tokio 任务，同一网关共享一个消息标识生成器。下面的业务示例按需返回状态报告，并在登录后每分钟模拟一次上行短信。示例使用 `jiff` 生成报告时间，实际接入时可沿用业务项目的时间库。
+
+```rust
+use cmppprotocol::{DeliverReport, MsgIdGenerator, Result};
+use cmppprotocol::encoding::SmsEncoding;
+use cmppprotocol::server::{MoMessage, ServerConnection, ServerEvent};
+use std::{collections::HashMap, sync::Arc};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::time::{Duration, Instant, interval_at};
+
+async fn run(listener: TcpListener, accounts: HashMap<String, String>) -> Result<()> {
+    let accounts = Arc::new(accounts);
+    let ids = Arc::new(MsgIdGenerator::new(1001)?);
+    loop {
+        let (stream, peer) = listener.accept().await?;
+        let accounts = accounts.clone();
+        let ids = ids.clone();
+        tokio::spawn(async move {
+            if let Err(err) = serve(stream, &accounts, &ids).await {
+                eprintln!("{peer} {err}");
+            }
+        });
+    }
+}
+
+async fn serve(
+    stream: TcpStream,
+    accounts: &HashMap<String, String>,
+    ids: &MsgIdGenerator,
+) -> Result<()> {
+    let login = ServerConnection::accept(stream).await?;
+    let Some(password) = accounts.get(login.source_addr()) else {
+        return login.reject(2).await;
+    };
+    if !login.verify_password(password) {
+        return login.reject(3).await;
+    }
+    let mut conn = login.approve(Some(password)).await?;
+    let period = Duration::from_secs(60);
+    let mut mo_timer = interval_at(Instant::now() + period, period);
+    loop {
+        let event = tokio::select! {
+            event = conn.next_event() => event?,
+            _ = mo_timer.tick() => {
+                conn.send_mo(MoMessage {
+                    src_terminal_id: "13800138000".into(),
+                    dest_id: "10690001".into(),
+                    service_id: "MO".into(),
+                    content: "测试上行".into(),
+                    encoding: SmsEncoding::Ucs2,
+                }, ids).await?;
+                continue;
+            }
+        };
+        let Some(event) = event else { break };
+        match event {
+            ServerEvent::Submit(request) => {
+                let msg_id = ids.next();
+                let result = 0; // 示例模拟受理成功
+                conn.respond(&request, msg_id, result).await?;
+
+                let submit = &request.submit;
+                if result == 0 && submit.registered_delivery == 1 {
+                    let now = jiff::Timestamp::now()
+                        .to_zoned_datetime(jiff::tz::TimeZone::fixed(jiff::tz::offset(8)))
+                        .strftime("%y%m%d%H%M").to_string();
+                    for dest in &submit.dest_terminal_ids {
+                        let report = DeliverReport {
+                            msg_id,
+                            stat: "DELIVRD".into(),
+                            submit_time: now.clone(),
+                            done_time: now.clone(),
+                            dest_terminal_id: dest.clone(),
+                            smsc_sequence: 0,
+                        };
+                        conn.send_report(report, &submit.src_id, &submit.service_id).await?;
+                    }
+                }
+            }
+            ServerEvent::DeliverResp { sequence_id, result, .. } => {
+                println!("下发应答 seq={sequence_id} result={result}");
+            }
+        }
+    }
+    Ok(())
+}
+```
+
+应答结果码、失败比例、报告状态和上行定时器由 cmppserver 等业务层决定。协议库只负责收发和编解码。`respond(&request, msg_id, result)` 借用请求，应答后仍可读取原始 `submit`、解码正文 `content` 和分片信息 `fragment`。同一请求重传会再次交给业务层。
+
+- `next_event()` 自动应答心跳和对端关闭，返回 `None` 时结束循环。主动关闭可调用 `conn.close().await`。
+- `send_report` 沿用原受理的消息标识。标准状态可用 `DELIVRD`、`UNDELIV` 等，模拟自定义网关时也可传 `ERR:01`。描述状态的 `stat` 最多 7 个 ASCII 字节，不能包含 NUL。
+- `send_mo(message, ids)` 发送上行短信，支持 ASCII、UCS2、GBK 和自动分片。可用 `send_deliver` 发送自行构造的 DELIVER。
+- 下发方法直接写入 TCP，返回序列号。对端应答由后续 `next_event()` 返回。一个连接内顺序处理，业务层应尽快返回事件循环。
+- Mock 服务端不做提交去重、自动业务应答、窗口控制或超时重发。客户端原有机制保持不变。
+
+### 免认证登录联调
+
+本地 `cmppserver` 收到合法的 CMPP 2.0 CONNECT 后直接调用 `login.approve(None)`，不校验账号密码，返回的 `AuthenticatorISMG` 为全零。Client 默认会校验这个摘要，因此仅在连接免认证 Mock 服务时关闭网关校验。
+
+```rust
+use cmppprotocol::CmppConfig;
+
+let mut config = CmppConfig::new("127.0.0.1", 7890, "123456", "mock");
+config.protocol_params.verify_authenticator = false;
+```
+
+Client 仍会检查本地配置。账号需为 1～6 字节的 ASCII 字符串且不能包含 NUL，密码不能为空。连接正常认证的网关时保留默认校验。
+
 ## 项目范围
 
-本项目仅实现 CMPP 2.0 的客户端侧能力，不包含：
+本项目支持 CMPP 2.0 的 CONNECT、SUBMIT、DELIVER、ACTIVE_TEST、TERMINATE 及对应响应。以下能力由其他组件负责或尚未支持。
 
 - CMPP 3.0；
-- ISMG 服务端；
+- 服务端 TCP 监听、账号管理和跨连接长短信重组；
 - 自动重连策略；
 - 业务层的短信模板、计费和消息幂等服务。
 
 ## 开发检查
-
-`tests/`、`examples/` 和 `scripts/` 纳入版本控制；本地压测报告与原始数据保持忽略，贡献者文档正常纳入版本控制。
 
 GitHub Actions 在 Linux 和 Windows 上检查库、运行 Clippy 和测试；格式检查为阻断项。
 独立任务使用 Rust 1.85.0 验证最低支持版本，并使用固定版本的 `cargo-llvm-cov` 生成 HTML、LCOV 和按文件统计的覆盖率摘要，报告保存在 `source-coverage` 构件中。
@@ -138,8 +248,6 @@ SUBMIT、DELIVER 和 CONNECT 的定长文本字段按字节长度校验，并拒
 `SubmitOptions::try_build_short_submit` 返回 `Result<Option<Submit>>`：需要分片是 `Ok(None)`，无效配置保留原始错误；旧 `build_short_submit` 继续将两者表示为 `None`。
 
 连接内部由 `PendingSubmits` 管理提交状态迁移，`CloseCoordinator` 发布资源回收状态，`OutboundKind` 区分互斥消息用途。事件分发器仅持有计数器和背压通知；UDH 租约释放实际所属池，冷却边界测试使用显式时间。
-
-开发与发布步骤见 [贡献指南](CONTRIBUTING.md)、[架构说明](docs/architecture.md)、[发布流程](docs/releasing.md) 和 [变更记录](CHANGELOG.md)。CI 同时检查文档链接、PR 的公开 API 兼容性以及发布包的独立构建与测试。
 
 ## API 兼容策略
 

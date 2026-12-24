@@ -1,6 +1,6 @@
 //! # cmppprotocol
 //!
-//! **CMPP 2.0 client** protocol library，用于将 SP 连接到 CMPP ISMG。
+//! CMPP 2.0 客户端与服务端协议库。服务端从 [`server::ServerConnection::accept`] 开始。
 //!
 //! 功能特性：
 //! - Typed [`Pdu`] model，支持二进制 encode/decode（[`pdu`]），并提供 `tokio_util`
@@ -23,10 +23,12 @@ mod codec;
 mod config;
 mod connection;
 mod error;
+mod msg_id;
 mod types;
 
 pub mod encoding;
 pub mod pdu;
+pub mod server;
 pub mod submit;
 
 pub use codec::CmppFrameCodec;
@@ -34,6 +36,7 @@ pub use config::{CmppConfig, CmppProtocolParams};
 pub use connection::{CloseError, CmppConnection, ConnectionMetrics, Event};
 pub use encoding::decode_msg_content;
 pub use error::{Error, Result};
+pub use msg_id::MsgIdGenerator;
 pub use pdu::{
     Connect, ConnectResp, Deliver, DeliverReport, DeliverResp, Frame, Pdu, Submit, SubmitResp,
     compute_authenticator_ismg, compute_authenticator_source,

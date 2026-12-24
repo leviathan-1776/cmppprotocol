@@ -133,21 +133,24 @@ impl<'a> SubmitContentPlan<'a> {
 
 /// 预计划 SUBMIT 内容，不创建所有分段的编码缓冲。
 pub(crate) fn prepare_submit_content(content: &str) -> Result<SubmitContentPlan<'_>> {
-    let encoding = choose_encoding(content);
+    prepare_content(content, choose_encoding(content))
+}
+
+pub(crate) fn prepare_content(content: &str, encoding: SmsEncoding) -> Result<SubmitContentPlan<'_>> {
     let total_bytes = match encoding {
         SmsEncoding::Ascii => content.len(),
         SmsEncoding::Ucs2 => content
             .chars()
             .map(|character| character.len_utf16() * 2)
             .sum(),
-        SmsEncoding::Gbk => unreachable!("choose_encoding 不会选择 GBK"),
+        SmsEncoding::Gbk => try_encode_content(content, encoding)?.len(),
     };
 
     let segment_count = if total_bytes <= SINGLE_MAX_BYTES {
         1
     } else {
         match encoding {
-            SmsEncoding::Ascii => total_bytes.div_ceil(MULTIPART_MAX_BYTES),
+            SmsEncoding::Ascii | SmsEncoding::Gbk => total_bytes.div_ceil(MULTIPART_MAX_BYTES),
             SmsEncoding::Ucs2 => {
                 let mut count = 1usize;
                 let mut current_bytes = 0usize;
@@ -161,7 +164,6 @@ pub(crate) fn prepare_submit_content(content: &str) -> Result<SubmitContentPlan<
                 }
                 count
             }
-            SmsEncoding::Gbk => unreachable!("choose_encoding 不会选择 GBK"),
         }
     };
     if segment_count > u8::MAX as usize {
@@ -194,7 +196,23 @@ pub(crate) fn prepare_submit_content(content: &str) -> Result<SubmitContentPlan<
                 }
                 ranges.push(start..content.len());
             }
-            SmsEncoding::Gbk => unreachable!("choose_encoding 不会选择 GBK"),
+            SmsEncoding::Gbk => {
+                let mut start = 0;
+                let mut size = 0;
+                for (offset, ch) in content.char_indices() {
+                    let len = if ch.is_ascii() || ch == '€' { 1 } else { 2 };
+                    if size + len > MULTIPART_MAX_BYTES {
+                        ranges.push(start..offset);
+                        start = offset;
+                        size = 0;
+                    }
+                    size += len;
+                }
+                ranges.push(start..content.len());
+                if ranges.len() > u8::MAX as usize {
+                    return Err(Error::Config("long SMS segment 数量超过 255".into()));
+                }
+            }
         }
         ranges
     };

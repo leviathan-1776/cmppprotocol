@@ -665,6 +665,33 @@ pub struct DeliverReport {
 }
 
 impl DeliverReport {
+    /// 将状态报告正文编码为 60 字节。时间字段使用 YYMMDDhhmm，年份按 2000～2099 解释。
+    pub fn try_encode(&self) -> Result<Vec<u8>> {
+        let mut buf = BytesMut::with_capacity(60);
+        buf.put_slice(&self.msg_id);
+        for (field, value, len) in [
+            ("Stat", &self.stat, 7),
+            ("Submit_time", &self.submit_time, 10),
+            ("Done_time", &self.done_time, 10),
+            ("Dest_terminal_Id", &self.dest_terminal_id, 21),
+        ] {
+            validate_octet_str(value, len, field)?;
+            if len == 10 {
+                if value.len() != 10 || !value.bytes().all(|b| b.is_ascii_digit()) {
+                    return Err(Error::Config(format!("{field} 必须为 10 位数字")));
+                }
+                let digits = value.as_bytes();
+                let pair = |i: usize| ((digits[i] - b'0') * 10 + (digits[i + 1] - b'0')) as i8;
+                let year = 2000 + i16::from(pair(0));
+                jiff::civil::DateTime::new(year, pair(2), pair(4), pair(6), pair(8), 0, 0)
+                    .map_err(|_| Error::Config(format!("{field} 必须为有效的 YYMMDDhhmm")))?;
+            }
+            put_octet_str(&mut buf, value, len);
+        }
+        buf.put_u32(self.smsc_sequence);
+        Ok(buf.to_vec())
+    }
+
     /// [`DeliverReport::msg_id`] 的小写 hex 表示。
     pub fn msg_id_hex(&self) -> String {
         msg_id_hex(&self.msg_id)

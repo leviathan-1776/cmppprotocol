@@ -1,9 +1,9 @@
 [package]
 name = "cmppprotocol"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 rust-version = "1.85"
-description = "CMPP 2.0 client protocol library"
+description = "CMPP 2.0 client and server protocol library"
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/leviathan-1776/cmppprotocol"
@@ -12,21 +12,11 @@ include = [
     "src/**",
     "tests/**",
     "benches/**",
-    "examples/send_sms.rs",
-    "examples/loadtest.rs",
-    "examples/support/allocation_meter.rs",
-    "examples/support/close_diagnostics.rs",
-    "examples/support/isolated_loadtest.rs",
-    "examples/support/latency_tracker.rs",
-    "examples/support/process_meter.rs",
+    "examples/**",
     "Cargo.toml",
     "Cargo.lock",
     "README.md",
     "LICENSE",
-    "CONTRIBUTING.md",
-    "CHANGELOG.md",
-    "docs/architecture.md",
-    "docs/releasing.md",
 ]
 keywords = ["cmpp", "sms", "protocol", "tokio", "codec"]
 categories = ["network-programming", "asynchronous"]

@@ -1,6 +1,17 @@
 # 连接状态与组件边界
 
-## 组件职责
+## Mock 服务端
+
+服务端只处理单条 CMPP 2.0 连接。业务层负责 TCP 监听、账号查询和模拟结果，每个连接可独立运行在一个 Tokio 任务中。协议库不启动后台任务。
+
+1. `ServerConnection::accept(stream)` 在 10 秒内读取 CONNECT，检查版本并保留已读的后续报文。业务层可调用 `verify_password(password)` 比对摘要，再决定调用 `approve(Some(password))` 或 `reject(status)`。免认证的 Mock 服务可直接调用 `approve(None)`，响应中的 AuthenticatorISMG 为全零，联调客户端需设置 `config.protocol_params.verify_authenticator = false`。
+2. `next_event()` 顺序读取报文，返回 SUBMIT 或 DELIVER_RESP。收到 SUBMIT 后由业务层调用 `respond`，协议库沿用请求序列号。长短信按片返回，支持解析 8 位和 16 位 UDH 引用号。
+3. `send_report`、`send_mo` 和 `send_deliver` 直接写出报文。调用方可用返回的序列号关联响应。模拟成功率、状态报告内容及发送时机由业务层决定。
+4. 等待读取期间自动应答 ACTIVE_TEST，连续 180 秒未读到报文会发起心跳。收到 TERMINATE 后应答并返回 `None`。主动 `close()` 发送 TERMINATE，最多等待 5 秒接收应答。
+
+同一连接内一次执行一个操作，不维护去重缓存、事件队列、在途窗口或重试任务。下文的并发、重试和关闭机制仅适用于客户端。
+
+## 客户端组件职责
 
 | 组件 | 拥有的状态与职责 |
 | --- | --- |
