@@ -1,5 +1,7 @@
 use bytes::BytesMut;
-use cmppprotocol::{CmppFrameCodec, Connect, ConnectResp, Deliver, DeliverResp, Pdu, SubmitOptions, SubmitResp};
+use cmppprotocol::{
+    CmppFrameCodec, Connect, ConnectResp, Deliver, DeliverResp, Pdu, SubmitOptions, SubmitResp,
+};
 use tokio_util::codec::Decoder;
 
 fn samples() -> Vec<Pdu> {
@@ -64,7 +66,10 @@ fn every_frame_split_waits_without_consuming_partial_bytes() {
             assert!(CmppFrameCodec.decode(&mut partial).unwrap().is_none());
             assert_eq!(&partial[..], &packet[..split]);
             partial.extend_from_slice(&packet[split..]);
-            assert_eq!(CmppFrameCodec.decode(&mut partial).unwrap().unwrap().pdu, pdu);
+            assert_eq!(
+                CmppFrameCodec.decode(&mut partial).unwrap().unwrap().pdu,
+                pdu
+            );
             assert!(partial.is_empty());
         }
     }
@@ -100,7 +105,11 @@ fn incomplete_eof_invalid_headers_and_unknown_commands_are_errors() {
     assert!(CmppFrameCodec.decode(&mut unknown).is_err());
     let packet = Pdu::ActiveTestResp.try_encode(1).unwrap();
     for end in 1..packet.len() {
-        assert!(CmppFrameCodec.decode_eof(&mut BytesMut::from(&packet[..end])).is_err());
+        assert!(
+            CmppFrameCodec
+                .decode_eof(&mut BytesMut::from(&packet[..end]))
+                .is_err()
+        );
     }
 }
 

@@ -80,7 +80,11 @@ pub fn start(role: &str) -> Guard {
     log::set_max_level(log::LevelFilter::Warn);
     let (stop, receiver) = mpsc::channel();
     let worker = std::thread::spawn(move || {
-        let mut previous = (Instant::now(), process_meter::snapshot(), process_meter::system_cpu());
+        let mut previous = (
+            Instant::now(),
+            process_meter::snapshot(),
+            process_meter::system_cpu(),
+        );
         output(format_args!(
             "LOAD_DIAG_START pid={} role={} max_samples=120 interval_ms=1000 logical_processors={}",
             std::process::id(),
@@ -88,10 +92,15 @@ pub fn start(role: &str) -> Guard {
             std::thread::available_parallelism().map_or(0, usize::from)
         ));
         for _ in 0..120 {
-            if receiver.recv_timeout(Duration::from_secs(1)) != Err(mpsc::RecvTimeoutError::Timeout) {
+            if receiver.recv_timeout(Duration::from_secs(1)) != Err(mpsc::RecvTimeoutError::Timeout)
+            {
                 break;
             }
-            let now = (Instant::now(), process_meter::snapshot(), process_meter::system_cpu());
+            let now = (
+                Instant::now(),
+                process_meter::snapshot(),
+                process_meter::system_cpu(),
+            );
             let total = now.2.1.saturating_sub(previous.2.1);
             let idle = now.2.0.saturating_sub(previous.2.0);
             let busy = if total == 0 {

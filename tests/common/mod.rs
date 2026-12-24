@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use cmppprotocol::{
-    CmppConfig, CmppFrameCodec, CmppProtocolParams, ConnectResp, Pdu, SubmitResp, compute_authenticator_ismg,
+    CmppConfig, CmppFrameCodec, CmppProtocolParams, ConnectResp, Pdu, SubmitResp,
+    compute_authenticator_ismg,
 };
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
@@ -74,10 +75,17 @@ impl MockIsmg {
             };
             let reply = Pdu::ConnectResp(ConnectResp {
                 status: 0,
-                authenticator_ismg: compute_authenticator_ismg(0, &connect.authenticator_source, "secret"),
+                authenticator_ismg: compute_authenticator_ismg(
+                    0,
+                    &connect.authenticator_source,
+                    "secret",
+                ),
                 version: cmppprotocol::CMPP_VERSION_20,
             });
-            write.write_all(&reply.encode(login.sequence_id)).await.unwrap();
+            write
+                .write_all(&reply.encode(login.sequence_id))
+                .await
+                .unwrap();
             let mut attempts = HashMap::<u32, usize>::new();
             let mut batch = Vec::new();
             let mut delayed = VecDeque::<(Instant, Vec<u32>)>::new();

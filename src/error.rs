@@ -94,7 +94,9 @@ impl Error {
             Error::Closed | Error::ChannelClosed | Error::Terminated => true,
             Error::ResourceExhausted(_) => true,
             Error::PartialSubmit { source, .. } => source.is_retryable(),
-            Error::Auth(_) | Error::AuthenticatorMismatch | Error::Decode(_) | Error::Config(_) => false,
+            Error::Auth(_) | Error::AuthenticatorMismatch | Error::Decode(_) | Error::Config(_) => {
+                false
+            }
         }
     }
 }

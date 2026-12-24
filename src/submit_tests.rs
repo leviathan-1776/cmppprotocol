@@ -8,7 +8,10 @@ fn short_ascii_is_single_segment() {
     assert_eq!(submits[0].pk_total, 1);
     assert_eq!(submits[0].tp_udhi, 0);
     assert_eq!(submits[0].registered_delivery, 1);
-    assert_eq!(submits[0].dest_terminal_ids, vec!["13800138000".to_string()]);
+    assert_eq!(
+        submits[0].dest_terminal_ids,
+        vec!["13800138000".to_string()]
+    );
 }
 
 #[test]

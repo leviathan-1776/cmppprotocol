@@ -39,7 +39,10 @@ impl PendingTerminals {
         let mut backoff = Duration::from_millis(1);
         while !self.sequences.is_empty() {
             if Instant::now() >= self.deadline {
-                log::warn!("spool 重试预算耗尽，{} 个 SubmitDropped 计入丢弃", self.sequences.len());
+                log::warn!(
+                    "spool 重试预算耗尽，{} 个 SubmitDropped 计入丢弃",
+                    self.sequences.len()
+                );
                 self.discard_remaining();
                 return;
             }
@@ -230,9 +233,9 @@ impl Inner {
         if self.close.cleanup_completed() {
             return;
         }
-        let terminals = progress
-            .terminals
-            .get_or_insert_with(|| PendingTerminals::new(self.pending_submits.drain(), self.events.counters()));
+        let terminals = progress.terminals.get_or_insert_with(|| {
+            PendingTerminals::new(self.pending_submits.drain(), self.events.counters())
+        });
         terminals.publish(&self.events).await;
         self.heartbeat_pending.clear();
         self.pending_terminate.lock().await.take();
@@ -282,7 +285,10 @@ impl CmppConnection {
     ///
     /// 总等待预算耗尽返回 [`CloseError::Timeout`]；关闭任务的清理预算耗尽，
     /// 无法确认资源全部回收时返回 [`CloseError::CleanupIncomplete`]。
-    pub async fn close_with_timeout(&self, budget: Duration) -> std::result::Result<(), CloseError> {
+    pub async fn close_with_timeout(
+        &self,
+        budget: Duration,
+    ) -> std::result::Result<(), CloseError> {
         self.start_close_driver();
         let needs_recovery = *self.inner.close.state_tx.borrow() == CloseState::Incomplete;
         if needs_recovery {
@@ -336,7 +342,9 @@ impl CmppConnection {
         log::warn!("CMPP close 未按时完成，正在当前 runtime 接管清理");
         let inner = self.inner.clone();
         let background_tasks = self.background_tasks.clone();
-        let takeover_guard = TakeoverGuard { inner: inner.clone() };
+        let takeover_guard = TakeoverGuard {
+            inner: inner.clone(),
+        };
         tokio::spawn(async move {
             let _guard = takeover_guard;
             let reason = if inner.peer_terminate_seen.load(Ordering::SeqCst) {
@@ -385,7 +393,8 @@ async fn graceful_close_task(inner: Arc<Inner>, background_tasks: Arc<Mutex<Vec<
         written: written.clone(),
         _sequence_lease: sequence_lease,
     });
-    let (outbound, written_rx) = Outbound::local_terminate(Pdu::Terminate.encode(term_seq), written);
+    let (outbound, written_rx) =
+        Outbound::local_terminate(Pdu::Terminate.encode(term_seq), written);
 
     let close_result = tokio::time::timeout(inner.response_timeout, async {
         send_outbound_until_closed(&inner.control_tx, outbound, &mut phase_rx)
@@ -416,7 +425,10 @@ async fn graceful_close_task(inner: Arc<Inner>, background_tasks: Arc<Mutex<Vec<
     inner.finish(reason);
     {
         let mut pending = inner.pending_terminate.lock().await;
-        if pending.as_ref().is_some_and(|pending| pending.sequence_id == term_seq) {
+        if pending
+            .as_ref()
+            .is_some_and(|pending| pending.sequence_id == term_seq)
+        {
             pending.take();
         }
     }
@@ -445,9 +457,10 @@ async fn reap_background_tasks(inner: Arc<Inner>, background_tasks: Arc<Mutex<Ve
         }
     }
     let mut workers_rx = inner.close.subscribe_workers();
-    let workers_completed = tokio::time::timeout(inner.response_timeout, wait_for_workers(&mut workers_rx))
-        .await
-        .is_ok();
+    let workers_completed =
+        tokio::time::timeout(inner.response_timeout, wait_for_workers(&mut workers_rx))
+            .await
+            .is_ok();
     let mut fully_reaped = workers_completed;
     if !workers_completed {
         log::warn!("等待 CMPP background tasks 退出超时");
@@ -490,7 +503,9 @@ async fn reap_background_tasks(inner: Arc<Inner>, background_tasks: Arc<Mutex<Ve
     }
 }
 
-async fn wait_for_close(state_rx: &mut watch::Receiver<CloseState>) -> std::result::Result<(), CloseError> {
+async fn wait_for_close(
+    state_rx: &mut watch::Receiver<CloseState>,
+) -> std::result::Result<(), CloseError> {
     loop {
         match *state_rx.borrow_and_update() {
             CloseState::Complete => return Ok(()),

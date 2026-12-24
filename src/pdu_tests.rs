@@ -27,7 +27,10 @@ fn connect_resp_round_trip() {
         authenticator_ismg: [7u8; 16],
         version: 0x20,
     };
-    assert_eq!(round_trip(Pdu::ConnectResp(r.clone()), 2), Pdu::ConnectResp(r));
+    assert_eq!(
+        round_trip(Pdu::ConnectResp(r.clone()), 2),
+        Pdu::ConnectResp(r)
+    );
 }
 
 #[test]
@@ -65,7 +68,10 @@ fn submit_resp_round_trip() {
         msg_id: [1, 2, 3, 4, 5, 6, 7, 8],
         result: 0,
     };
-    assert_eq!(round_trip(Pdu::SubmitResp(r.clone()), 4), Pdu::SubmitResp(r));
+    assert_eq!(
+        round_trip(Pdu::SubmitResp(r.clone()), 4),
+        Pdu::SubmitResp(r)
+    );
 }
 
 #[test]

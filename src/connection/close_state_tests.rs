@@ -32,7 +32,10 @@ async fn completed_cleanup_recovers_incomplete_result_in_either_order() {
         let close = CloseCoordinator::new(0);
         let mut result = close.subscribe();
         close.mark_incomplete();
-        assert_eq!(wait_for_close(&mut result).await, Err(CloseError::CleanupIncomplete));
+        assert_eq!(
+            wait_for_close(&mut result).await,
+            Err(CloseError::CleanupIncomplete)
+        );
         if cleanup_first {
             close.mark_cleanup_complete();
             close.mark_reaped();

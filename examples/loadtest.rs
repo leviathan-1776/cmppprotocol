@@ -22,8 +22,8 @@ use std::time::{Duration, Instant};
 use bytes::{BufMut, BytesMut};
 use cmppprotocol::pdu::{ConnectResp, Deliver, SubmitResp, compute_authenticator_ismg};
 use cmppprotocol::{
-    CMPP_ACTIVE_TEST, CMPP_DELIVER_RESP, CMPP_SUBMIT, CMPP_TERMINATE, CMPP_VERSION_20, CmppConfig, CmppConnection,
-    CmppHeader, CmppProtocolParams, Event, Pdu, SubmitOptions,
+    CMPP_ACTIVE_TEST, CMPP_DELIVER_RESP, CMPP_SUBMIT, CMPP_TERMINATE, CMPP_VERSION_20, CmppConfig,
+    CmppConnection, CmppHeader, CmppProtocolParams, Event, Pdu, SubmitOptions,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -69,7 +69,9 @@ fn parse_args() -> HashMap<String, String> {
 }
 
 fn arg_u64(args: &HashMap<String, String>, key: &str, default: u64) -> u64 {
-    args.get(key).and_then(|value| value.parse().ok()).unwrap_or(default)
+    args.get(key)
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(default)
 }
 
 /// mock ISMG 侧的缓冲 frame 读取器：大块读取 + 手动解析长度前缀，
@@ -149,7 +151,9 @@ async fn mock_ismg(
     server_nodelay: bool,
 ) -> GatewayStats {
     let (stream, _) = listener.accept().await.expect("accept");
-    stream.set_nodelay(server_nodelay).expect("mock TCP_NODELAY");
+    stream
+        .set_nodelay(server_nodelay)
+        .expect("mock TCP_NODELAY");
     let (read_half, write_half) = stream.into_split();
     let writer = Arc::new(AsyncMutex::new(write_half));
     let mut reader = FrameReader::new(read_half);
@@ -210,7 +214,11 @@ async fn mock_ismg(
                         msg_id: [9; 8],
                         result: 0,
                     });
-                    let _ = writer.lock().await.write_all(resp.encode(sequence_id).as_ref()).await;
+                    let _ = writer
+                        .lock()
+                        .await
+                        .write_all(resp.encode(sequence_id).as_ref())
+                        .await;
                 };
                 if delay.is_zero() {
                     respond(writer.clone(), header.sequence_id).await;
@@ -224,7 +232,10 @@ async fn mock_ismg(
                 }
             }
             CMPP_DELIVER_RESP => {
-                assert!(pending.remove(&header.sequence_id), "duplicate/unknown DELIVER_RESP");
+                assert!(
+                    pending.remove(&header.sequence_id),
+                    "duplicate/unknown DELIVER_RESP"
+                );
                 stats.deliver_acked += 1;
                 if Instant::now() < deadline {
                     deliver.msg_id = (started.elapsed().as_nanos() as u64).to_be_bytes();
@@ -293,7 +304,10 @@ async fn run_connection(
     let spool_capacity = arg_u64(&args, "spool_capacity", 256) as usize;
     let event_timeout_ms = arg_u64(&args, "event_timeout_ms", 1000);
     let event_batch = arg_u64(&args, "event_batch", 1);
-    assert!((1..=256).contains(&event_batch), "event_batch must be in 1..=256");
+    assert!(
+        (1..=256).contains(&event_batch),
+        "event_batch must be in 1..=256"
+    );
     let event_batch = event_batch as usize;
 
     println!(
@@ -383,9 +397,9 @@ async fn run_connection(
                         shared.delivers += 1;
                         if shared.delivers % 64 == 0 {
                             let elapsed = event_gate.start.get().unwrap().elapsed();
-                            shared
-                                .deliver_latencies
-                                .push(elapsed.saturating_sub(Duration::from_nanos(u64::from_be_bytes(deliver.msg_id))));
+                            shared.deliver_latencies.push(elapsed.saturating_sub(
+                                Duration::from_nanos(u64::from_be_bytes(deliver.msg_id)),
+                            ));
                         }
                     }
                     Event::Disconnected(reason) => {
@@ -444,7 +458,10 @@ async fn run_connection(
                     Err(e) => {
                         let mut shared = shared.lock().unwrap();
                         let cause = match &e {
-                            cmppprotocol::Error::PartialSubmit { sequence_ids, source } => {
+                            cmppprotocol::Error::PartialSubmit {
+                                sequence_ids,
+                                source,
+                            } => {
                                 shared.segments += sequence_ids.len() as u64;
                                 source.as_ref()
                             }
@@ -479,9 +496,15 @@ async fn run_connection(
     loop {
         let (segments, finished) = {
             let shared = shared.lock().unwrap();
-            (shared.segments, shared.responses + shared.timeouts + shared.drops)
+            (
+                shared.segments,
+                shared.responses + shared.timeouts + shared.drops,
+            )
         };
-        if finished >= segments || shared.lock().unwrap().closed_at.is_some() || Instant::now() > drain_deadline {
+        if finished >= segments
+            || shared.lock().unwrap().closed_at.is_some()
+            || Instant::now() > drain_deadline
+        {
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -507,7 +530,10 @@ async fn run_connection(
     );
     let elapsed = duration.as_secs_f64();
     println!("----------------------------------------");
-    println!("submit 调用: {}  segments: {}", shared.submit_calls, shared.segments);
+    println!(
+        "submit 调用: {}  segments: {}",
+        shared.submit_calls, shared.segments
+    );
     println!(
         "响应: {}  超时: {}  丢弃: {}",
         shared.responses, shared.timeouts, shared.drops
@@ -524,7 +550,9 @@ async fn run_connection(
         );
     }
     if shared.udh_exhausted {
-        println!("⚠ UDH reference 池耗尽：长短信持续速率受 256 reference × cooldown 约束（默认 300s，可配）");
+        println!(
+            "⚠ UDH reference 池耗尽：长短信持续速率受 256 reference × cooldown 约束（默认 300s，可配）"
+        );
     }
     if !delay.is_zero() {
         println!(
@@ -545,10 +573,16 @@ async fn run_connection(
             sorted[sorted.len() - 1]
         );
     }
-    println!("submit() 最长阻塞（窗口回压）: {:.1?}", shared.max_submit_block);
+    println!(
+        "submit() 最长阻塞（窗口回压）: {:.1?}",
+        shared.max_submit_block
+    );
     println!(
         "metrics: retries={} timeouts={} dropped_events={} final_in_flight={}",
-        metrics.submit_retries, metrics.submit_timeouts, metrics.events_dropped, metrics.submits_in_flight
+        metrics.submit_retries,
+        metrics.submit_timeouts,
+        metrics.events_dropped,
+        metrics.submits_in_flight
     );
     let average_batch = if metrics.write_batches == 0 {
         0.0
@@ -666,7 +700,10 @@ async fn run_all(args: HashMap<String, String>) {
         allocations,
         bytes
     );
-    assert_eq!(segments, responses, "incomplete successful SUBMIT responses");
+    assert_eq!(
+        segments, responses,
+        "incomplete successful SUBMIT responses"
+    );
     assert_eq!((lost, timeouts, closed), (0, 0, 0), "unhealthy run");
     assert_eq!(sent, acked, "DELIVER acknowledgements missing");
     assert_eq!(acked, delivers, "DELIVER events missing");

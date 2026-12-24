@@ -6,8 +6,9 @@
 
 use crate::error::{Error, Result};
 use crate::types::{
-    CMPP_ACTIVE_TEST, CMPP_ACTIVE_TEST_RESP, CMPP_CONNECT, CMPP_CONNECT_RESP, CMPP_DELIVER, CMPP_DELIVER_RESP,
-    CMPP_HEADER_LENGTH, CMPP_SUBMIT, CMPP_SUBMIT_RESP, CMPP_TERMINATE, CMPP_TERMINATE_RESP, CmppHeader,
+    CMPP_ACTIVE_TEST, CMPP_ACTIVE_TEST_RESP, CMPP_CONNECT, CMPP_CONNECT_RESP, CMPP_DELIVER,
+    CMPP_DELIVER_RESP, CMPP_HEADER_LENGTH, CMPP_SUBMIT, CMPP_SUBMIT_RESP, CMPP_TERMINATE,
+    CMPP_TERMINATE_RESP, CmppHeader,
 };
 use bytes::{BufMut, Bytes, BytesMut};
 
@@ -34,7 +35,8 @@ impl Frame {
     /// PDU 的定长文本字段或长度字段不符合 CMPP 2.0 编码要求时 panic。需要处理不可信
     /// PDU 时，请使用 [`Self::try_encode`]。
     pub fn encode(&self) -> Bytes {
-        self.try_encode().expect("PDU 无法编码为合法的 CMPP 2.0 frame")
+        self.try_encode()
+            .expect("PDU 无法编码为合法的 CMPP 2.0 frame")
     }
 
     /// 将当前 frame 序列化为 bytes，并校验 CMPP 2.0 定长文本字段和长度字段。
@@ -225,7 +227,8 @@ impl Connect {
             + now.hour() as u32 * 10_000
             + now.minute() as u32 * 100
             + now.second() as u32;
-        let authenticator_source = compute_authenticator_source(source_addr, shared_secret, timestamp);
+        let authenticator_source =
+            compute_authenticator_source(source_addr, shared_secret, timestamp);
         Connect {
             source_addr: source_addr.to_string(),
             authenticator_source,
@@ -258,7 +261,11 @@ impl Connect {
 }
 
 /// 计算 CMPP 2.0 CONNECT 的 `AuthenticatorSource`。
-pub fn compute_authenticator_source(source_addr: &str, shared_secret: &str, timestamp: u32) -> [u8; 16] {
+pub fn compute_authenticator_source(
+    source_addr: &str,
+    shared_secret: &str,
+    timestamp: u32,
+) -> [u8; 16] {
     use md5::{Digest, Md5};
     let mut hasher = Md5::new();
     hasher.update(source_addr.as_bytes());
@@ -273,7 +280,11 @@ pub fn compute_authenticator_source(source_addr: &str, shared_secret: &str, time
 
 /// 计算预期的 CONNECT_RESP `AuthenticatorISMG`：
 /// `MD5(Status + AuthenticatorSource + shared_secret)`.
-pub fn compute_authenticator_ismg(status: u8, authenticator_source: &[u8; 16], shared_secret: &str) -> [u8; 16] {
+pub fn compute_authenticator_ismg(
+    status: u8,
+    authenticator_source: &[u8; 16],
+    shared_secret: &str,
+) -> [u8; 16] {
     use md5::{Digest, Md5};
     let mut hasher = Md5::new();
     hasher.update([status]);
@@ -364,9 +375,13 @@ impl Submit {
     pub(crate) fn try_encode(&self, sequence_id: u32) -> Result<Bytes> {
         self.validate_encode()?;
         let mut out = BytesMut::with_capacity(CMPP_HEADER_LENGTH + self.body_len_hint());
-        encode_frame_into(&mut out, CMPP_SUBMIT, sequence_id, self.body_len_hint(), |body| {
-            self.encode_body(body)
-        });
+        encode_frame_into(
+            &mut out,
+            CMPP_SUBMIT,
+            sequence_id,
+            self.body_len_hint(),
+            |body| self.encode_body(body),
+        );
         Ok(out.freeze())
     }
 
@@ -375,7 +390,9 @@ impl Submit {
             return Err(Error::Config("SUBMIT destination 数量超过 255".to_string()));
         }
         if self.msg_content.len() > u8::MAX as usize {
-            return Err(Error::Config("SUBMIT Msg_Content 长度超过 255 bytes".to_string()));
+            return Err(Error::Config(
+                "SUBMIT Msg_Content 长度超过 255 bytes".to_string(),
+            ));
         }
         for (value, length, field) in [
             (&self.service_id, 10, "SUBMIT Service_Id"),
@@ -554,7 +571,9 @@ impl Deliver {
 
     fn validate_encode(&self) -> Result<()> {
         if self.msg_content.len() > u8::MAX as usize {
-            return Err(Error::Config("DELIVER Msg_Content 长度超过 255 bytes".to_string()));
+            return Err(Error::Config(
+                "DELIVER Msg_Content 长度超过 255 bytes".to_string(),
+            ));
         }
         validate_octet_str(&self.dest_id, 21, "DELIVER Dest_Id")?;
         validate_octet_str(&self.service_id, 10, "DELIVER Service_Id")?;
@@ -690,7 +709,8 @@ impl DeliverReport {
         let submit_time = read_octet_str(&content[15..25]);
         let done_time = read_octet_str(&content[25..35]);
         let dest_terminal_id = read_octet_str(&content[35..56]);
-        let smsc_sequence = u32::from_be_bytes([content[56], content[57], content[58], content[59]]);
+        let smsc_sequence =
+            u32::from_be_bytes([content[56], content[57], content[58], content[59]]);
         Some(DeliverReport {
             msg_id,
             stat,
@@ -718,10 +738,14 @@ pub(crate) fn msg_id_hex(msg_id: &[u8; 8]) -> String {
 /// 校验定长文本字段，避免截断路由信息或写入无法正确解释的字符。
 fn validate_octet_str(value: &str, length: usize, field: &str) -> Result<()> {
     if value.len() > length {
-        return Err(Error::Config(format!("{field} 长度不能超过 {length} bytes")));
+        return Err(Error::Config(format!(
+            "{field} 长度不能超过 {length} bytes"
+        )));
     }
     if !value.is_ascii() || value.as_bytes().contains(&0) {
-        return Err(Error::Config(format!("{field} 必须为 ASCII 且不能包含 NUL")));
+        return Err(Error::Config(format!(
+            "{field} 必须为 ASCII 且不能包含 NUL"
+        )));
     }
     Ok(())
 }

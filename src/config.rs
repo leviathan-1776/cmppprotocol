@@ -146,7 +146,12 @@ impl CmppConfig {
     /// 创建 CMPP 2.0 配置，协议参数采用 [`CmppProtocolParams::default`]。
     ///
     /// 端口使用 `u16`；账号等字段仍在连接前统一校验。
-    pub fn new(host: impl Into<String>, port: u16, account: impl Into<String>, password: impl Into<String>) -> Self {
+    pub fn new(
+        host: impl Into<String>,
+        port: u16,
+        account: impl Into<String>,
+        password: impl Into<String>,
+    ) -> Self {
         Self {
             host: host.into(),
             port: i32::from(port),

@@ -81,7 +81,10 @@ impl PendingSubmits {
         admission: &StdMutex<()>,
         is_allowed: impl FnOnce() -> bool,
     ) -> Vec<(u32, u32)> {
-        if !batch.iter().any(|outbound| outbound.submit_attempt().is_some()) {
+        if !batch
+            .iter()
+            .any(|outbound| outbound.submit_attempt().is_some())
+        {
             return Vec::new();
         }
         let mut entries = self.entries.write();
@@ -123,10 +126,17 @@ impl PendingSubmits {
                 }
                 match entry.state {
                     SubmitAttemptState::Writing { attempt } if attempt == key.attempt => {
-                        entry.state = SubmitAttemptState::AwaitingResponse { attempt, written_at };
+                        entry.state = SubmitAttemptState::AwaitingResponse {
+                            attempt,
+                            written_at,
+                        };
                         false
                     }
-                    SubmitAttemptState::RespondedWhileWriting { attempt } if attempt == key.attempt => true,
+                    SubmitAttemptState::RespondedWhileWriting { attempt }
+                        if attempt == key.attempt =>
+                    {
+                        true
+                    }
                     _ => false,
                 }
             });
@@ -143,12 +153,16 @@ impl PendingSubmits {
         responses.retain(|&(sequence_id, _, _)| {
             let handled = match entries.get(&sequence_id).map(|entry| entry.state) {
                 Some(SubmitAttemptState::Writing { attempt }) => {
-                    entries.get_mut(&sequence_id).expect("条目在同一写锁内存在").state =
-                        SubmitAttemptState::RespondedWhileWriting { attempt };
+                    entries
+                        .get_mut(&sequence_id)
+                        .expect("条目在同一写锁内存在")
+                        .state = SubmitAttemptState::RespondedWhileWriting { attempt };
                     true
                 }
                 Some(SubmitAttemptState::RespondedWhileWriting { .. }) | None => false,
-                Some(SubmitAttemptState::Queued { .. } | SubmitAttemptState::AwaitingResponse { .. }) => {
+                Some(
+                    SubmitAttemptState::Queued { .. } | SubmitAttemptState::AwaitingResponse { .. },
+                ) => {
                     entries.remove(&sequence_id);
                     true
                 }
@@ -173,25 +187,28 @@ impl PendingSubmits {
                 .read()
                 .iter()
                 .filter_map(|(&sequence_id, entry)| match entry.state {
-                    SubmitAttemptState::AwaitingResponse { attempt, written_at }
-                        if now.duration_since(written_at) >= timeout =>
-                    {
-                        Some((
-                            written_at,
-                            SubmitAttemptKey {
-                                sequence_id,
-                                submission_id: entry.submission_id,
-                                attempt,
-                            },
-                        ))
-                    }
+                    SubmitAttemptState::AwaitingResponse {
+                        attempt,
+                        written_at,
+                    } if now.duration_since(written_at) >= timeout => Some((
+                        written_at,
+                        SubmitAttemptKey {
+                            sequence_id,
+                            submission_id: entry.submission_id,
+                            attempt,
+                        },
+                    )),
                     _ => None,
                 }),
         );
     }
 
     /// 仅在终态事件成功准入后移除条目；失败时保留给后续扫描或拆连处理。
-    pub(super) fn expire(&self, key: SubmitAttemptKey, publish: impl FnOnce() -> bool) -> Option<bool> {
+    pub(super) fn expire(
+        &self,
+        key: SubmitAttemptKey,
+        publish: impl FnOnce() -> bool,
+    ) -> Option<bool> {
         let mut entries = self.entries.write();
         if !entries
             .get(&key.sequence_id)
@@ -221,7 +238,9 @@ impl PendingSubmits {
         if !is_open() || !Self::awaiting(entry, key) {
             return false;
         }
-        entry.state = SubmitAttemptState::Queued { attempt: next.attempt };
+        entry.state = SubmitAttemptState::Queued {
+            attempt: next.attempt,
+        };
         enqueue(entry.packet.clone());
         true
     }
@@ -236,7 +255,11 @@ impl PendingSubmits {
             .write()
             .drain()
             .filter_map(|(sequence_id, entry)| {
-                (!matches!(entry.state, SubmitAttemptState::RespondedWhileWriting { .. })).then_some(sequence_id)
+                (!matches!(
+                    entry.state,
+                    SubmitAttemptState::RespondedWhileWriting { .. }
+                ))
+                .then_some(sequence_id)
             })
             .collect()
     }

@@ -17,8 +17,9 @@ mod submit;
 pub use submit::{Fragment, SubmitRequest};
 
 use crate::{
-    CMPP_VERSION_20, CmppFrameCodec, Connect, ConnectResp, Deliver, DeliverReport, Error, MsgIdGenerator, Pdu, Result,
-    SubmitResp, compute_authenticator_ismg, compute_authenticator_source,
+    CMPP_VERSION_20, CmppFrameCodec, Connect, ConnectResp, Deliver, DeliverReport, Error,
+    MsgIdGenerator, Pdu, Result, SubmitResp, compute_authenticator_ismg,
+    compute_authenticator_source,
     encoding::{SmsEncoding, prepare_content},
 };
 use std::time::Duration;
@@ -51,7 +52,8 @@ impl PendingLogin {
     /// 仅比对 AuthenticatorSource，不发送响应。
     pub fn verify_password(&self, password: &str) -> bool {
         let req = &self.request;
-        compute_authenticator_source(&req.source_addr, password, req.timestamp) == req.authenticator_source
+        compute_authenticator_source(&req.source_addr, password, req.timestamp)
+            == req.authenticator_source
     }
 
     /// 允许登录，写出 `status = 0` 的 CONNECT_RESP 并返回运行期连接。
@@ -86,13 +88,19 @@ impl PendingLogin {
         Ok(())
     }
 
-    async fn finish(mut self, status: u8, authenticator_ismg: [u8; 16]) -> Result<ServerConnection> {
+    async fn finish(
+        mut self,
+        status: u8,
+        authenticator_ismg: [u8; 16],
+    ) -> Result<ServerConnection> {
         let response = ConnectResp {
             status,
             authenticator_ismg,
             version: CMPP_VERSION_20,
         };
-        self.connection.write(self.sequence, Pdu::ConnectResp(response)).await?;
+        self.connection
+            .write(self.sequence, Pdu::ConnectResp(response))
+            .await?;
         Ok(self.connection)
     }
 }
@@ -169,7 +177,11 @@ impl ServerConnection {
             request,
         };
         if login.request.version != CMPP_VERSION_20 {
-            let status = if login.request.version > CMPP_VERSION_20 { 4 } else { 5 };
+            let status = if login.request.version > CMPP_VERSION_20 {
+                4
+            } else {
+                5
+            };
             login.reject(status).await?;
             return Err(Error::Auth(status));
         }
@@ -222,7 +234,10 @@ impl ServerConnection {
             let sequence_id = frame.sequence_id;
             match frame.pdu {
                 Pdu::Submit(submit) => {
-                    return Ok(Some(ServerEvent::Submit(SubmitRequest::new(sequence_id, submit))));
+                    return Ok(Some(ServerEvent::Submit(SubmitRequest::new(
+                        sequence_id,
+                        submit,
+                    ))));
                 }
                 Pdu::DeliverResp(resp) => {
                     return Ok(Some(ServerEvent::DeliverResp {
@@ -249,9 +264,17 @@ impl ServerConnection {
     /// # Errors
     ///
     /// 编码或 TCP 写出失败返回对应的 [`Error`]。
-    pub async fn respond(&mut self, request: &SubmitRequest, msg_id: [u8; 8], result: u8) -> Result<()> {
-        self.write(request.sequence_id, Pdu::SubmitResp(SubmitResp { msg_id, result }))
-            .await
+    pub async fn respond(
+        &mut self,
+        request: &SubmitRequest,
+        msg_id: [u8; 8],
+        result: u8,
+    ) -> Result<()> {
+        self.write(
+            request.sequence_id,
+            Pdu::SubmitResp(SubmitResp { msg_id, result }),
+        )
+        .await
     }
 
     /// 直接写出一条 DELIVER 并返回分配的序列号；对端响应由后续
@@ -280,7 +303,12 @@ impl ServerConnection {
     ///
     /// `stat`/时间/`dest_terminal_id` 等字段非法时返回 [`Error::Config`]；`sp_number`
     /// 或 `service_id` 超长、非 ASCII、含 NUL，或 TCP 写出失败时返回对应的 [`Error`]。
-    pub async fn send_report(&mut self, report: DeliverReport, sp_number: &str, service_id: &str) -> Result<u32> {
+    pub async fn send_report(
+        &mut self,
+        report: DeliverReport,
+        sp_number: &str,
+        service_id: &str,
+    ) -> Result<u32> {
         let msg_content = report.try_encode()?;
         self.send_deliver(Deliver {
             msg_id: report.msg_id,
@@ -346,7 +374,9 @@ impl ServerConnection {
                 let frame = frame?;
                 match frame.pdu {
                     Pdu::TerminateResp if frame.sequence_id == seq => return Ok(()),
-                    Pdu::Terminate => return self.write(frame.sequence_id, Pdu::TerminateResp).await,
+                    Pdu::Terminate => {
+                        return self.write(frame.sequence_id, Pdu::TerminateResp).await;
+                    }
                     Pdu::ActiveTest => self.write(frame.sequence_id, Pdu::ActiveTestResp).await?,
                     _ => {}
                 }

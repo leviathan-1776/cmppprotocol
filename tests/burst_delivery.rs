@@ -1,6 +1,8 @@
 //! 使用真实 TCP 按批写入报文；通过协议确认推进，不用 sleep 推测时序。
 use cmppprotocol::pdu::{ConnectResp, Deliver, SubmitResp, compute_authenticator_ismg};
-use cmppprotocol::{CmppConfig, CmppConnection, CmppFrameCodec, CmppProtocolParams, Event, Pdu, SubmitOptions};
+use cmppprotocol::{
+    CmppConfig, CmppConnection, CmppFrameCodec, CmppProtocolParams, Event, Pdu, SubmitOptions,
+};
 use std::collections::HashSet;
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
@@ -13,7 +15,10 @@ struct Incoming {
     pdu: Pdu,
 }
 
-async fn next_frame(reader: &mut FramedRead<OwnedReadHalf, CmppFrameCodec>, writer: &mut OwnedWriteHalf) -> Incoming {
+async fn next_frame(
+    reader: &mut FramedRead<OwnedReadHalf, CmppFrameCodec>,
+    writer: &mut OwnedWriteHalf,
+) -> Incoming {
     loop {
         let frame = reader.next().await.unwrap().unwrap();
         if matches!(frame.pdu, Pdu::ActiveTest) {
@@ -46,7 +51,11 @@ async fn burst_round_trip() {
                 .write_all(
                     &Pdu::ConnectResp(ConnectResp {
                         status: 0,
-                        authenticator_ismg: compute_authenticator_ismg(0, &connect.authenticator_source, "secret"),
+                        authenticator_ismg: compute_authenticator_ismg(
+                            0,
+                            &connect.authenticator_source,
+                            "secret",
+                        ),
                         version: 0x20,
                     })
                     .encode(login.sequence_id),
@@ -103,7 +112,8 @@ async fn burst_round_trip() {
                             assert_eq!(resp.result, 0);
                             assert_eq!(u64::from_be_bytes(resp.msg_id), frame.sequence_id as u64);
                             assert!(
-                                (round * 96 + phase * 32..round * 96 + phase * 32 + 32).contains(&frame.sequence_id)
+                                (round * 96 + phase * 32..round * 96 + phase * 32 + 32)
+                                    .contains(&frame.sequence_id)
                             );
                             assert!(acked.insert(frame.sequence_id));
                         }
@@ -144,7 +154,9 @@ async fn burst_round_trip() {
                 for i in 0..32u32 {
                     if phase != 1 {
                         let Event::SubmitResp {
-                            sequence_id, result, ..
+                            sequence_id,
+                            result,
+                            ..
                         } = events.recv().await.unwrap()
                         else {
                             panic!("expected SUBMIT_RESP event")
@@ -157,7 +169,10 @@ async fn burst_round_trip() {
                         let Event::Deliver(d) = events.recv().await.unwrap() else {
                             panic!("expected DELIVER event")
                         };
-                        assert_eq!(u64::from_be_bytes(d.msg_id), (round * 96 + phase * 32 + i) as u64);
+                        assert_eq!(
+                            u64::from_be_bytes(d.msg_id),
+                            (round * 96 + phase * 32 + i) as u64
+                        );
                     }
                 }
             }

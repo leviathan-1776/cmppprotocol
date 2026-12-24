@@ -217,7 +217,9 @@ async fn stalled_consumer_closes_live_connection_with_exact_loss_count() {
         loop {
             match events.recv().await.unwrap() {
                 Event::SubmitResp {
-                    sequence_id, result: 0, ..
+                    sequence_id,
+                    result: 0,
+                    ..
                 } => received.push(sequence_id),
                 Event::Disconnected(Error::ChannelClosed) => break,
                 other => panic!("预期事件背压拆连，实际 {:?}", other),
@@ -227,7 +229,11 @@ async fn stalled_consumer_closes_live_connection_with_exact_loss_count() {
         submitted.sort_unstable();
         received.sort_unstable();
         assert!(received.windows(2).all(|pair| pair[0] != pair[1]));
-        assert!(received.iter().all(|seq| submitted.binary_search(seq).is_ok()));
+        assert!(
+            received
+                .iter()
+                .all(|seq| submitted.binary_search(seq).is_ok())
+        );
         assert_eq!(conn.metrics().events_dropped, (N - received.len()) as u64);
         assert_eq!(conn.metrics().submits_in_flight, 0);
         assert!(events.recv().await.is_none());

@@ -60,7 +60,10 @@ fn automatic_skip_preserves_retired_manual_prefix() {
     assert_eq!(registry.reserve_next().unwrap().id(), 5);
     assert!(registry.reserve_batch(0, 2).is_none());
     assert!(registry.reserve_batch(2, 3).is_none());
-    assert_eq!(registry.state.lock().unwrap().retired, BTreeMap::from([(0, 1)]));
+    assert_eq!(
+        registry.state.lock().unwrap().retired,
+        BTreeMap::from([(0, 1)])
+    );
 }
 
 #[test]
@@ -76,11 +79,18 @@ fn exhausted_retirement_keeps_id_reserved_even_after_drop() {
     assert_eq!(registry.reserved_count(), 1);
     assert!(registry.reserve_batch(id, 1).is_none());
     // 达到节点上限仍允许合并已有相邻区间。
-    assert!(insert_retired_sequence(&mut registry.state.lock().unwrap().retired, 1));
+    assert!(insert_retired_sequence(
+        &mut registry.state.lock().unwrap().retired,
+        1
+    ));
 }
 
 impl SequenceRegistry {
     pub(in crate::connection) fn reserved_count(&self) -> usize {
-        self.state.lock().unwrap_or_else(|p| p.into_inner()).reserved.len()
+        self.state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .reserved
+            .len()
     }
 }

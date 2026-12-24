@@ -42,7 +42,11 @@ async fn main() -> Result<()> {
     }
 }
 
-async fn serve(stream: TcpStream, accounts: Arc<HashMap<String, String>>, ids: Arc<MsgIdGenerator>) -> Result<()> {
+async fn serve(
+    stream: TcpStream,
+    accounts: Arc<HashMap<String, String>>,
+    ids: Arc<MsgIdGenerator>,
+) -> Result<()> {
     let login = ServerConnection::accept(stream).await?;
     let Some(password) = accounts.get(login.source_addr()) else {
         return login.reject(2).await;
@@ -80,7 +84,8 @@ async fn serve(stream: TcpStream, accounts: Arc<HashMap<String, String>>, ids: A
                             dest_terminal_id: dest.clone(),
                             smsc_sequence: 0,
                         };
-                        conn.send_report(report, &submit.src_id, &submit.service_id).await?;
+                        conn.send_report(report, &submit.src_id, &submit.service_id)
+                            .await?;
                     }
                 }
                 // 每收到一次提交就立即回发一条上行短信，便于本地联调接收链路。
@@ -97,7 +102,9 @@ async fn serve(stream: TcpStream, accounts: Arc<HashMap<String, String>>, ids: A
                 .await?;
             }
             ServerEvent::DeliverResp {
-                sequence_id, result, ..
+                sequence_id,
+                result,
+                ..
             } => {
                 println!("收到 DELIVER_RESP seq={sequence_id} result={result}");
             }

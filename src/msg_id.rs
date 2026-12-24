@@ -31,7 +31,8 @@ impl MsgIdGenerator {
     ///
     /// 时间部分使用固定 UTC+8 时区；序号通过原子递增生成，回绕到 0 后继续使用。
     pub fn next(&self) -> [u8; 8] {
-        let now = jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::fixed(jiff::tz::offset(8)));
+        let now = jiff::Timestamp::now()
+            .to_zoned_datetime(jiff::tz::TimeZone::fixed(jiff::tz::offset(8)));
         let time = (now.month() as u64) << 22
             | (now.day() as u64) << 17
             | (now.hour() as u64) << 12

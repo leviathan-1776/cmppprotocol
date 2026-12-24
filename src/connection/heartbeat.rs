@@ -87,18 +87,26 @@ impl PendingHeartbeat {
 
     pub(super) fn acknowledge(&self, sequence_id: u32) {
         let mut entry = self.entry.write();
-        if entry.as_ref().is_some_and(|entry| entry.key.sequence_id == sequence_id) {
+        if entry
+            .as_ref()
+            .is_some_and(|entry| entry.key.sequence_id == sequence_id)
+        {
             entry.take();
         }
     }
 
     pub(super) fn expired(&self, now: Instant, timeout: Duration) -> Option<HeartbeatAttemptKey> {
-        self.entry.read().as_ref().and_then(|entry| match entry.state {
-            AttemptState::AwaitingResponse { written_at } if now.saturating_duration_since(written_at) >= timeout => {
-                Some(entry.key)
-            }
-            _ => None,
-        })
+        self.entry
+            .read()
+            .as_ref()
+            .and_then(|entry| match entry.state {
+                AttemptState::AwaitingResponse { written_at }
+                    if now.saturating_duration_since(written_at) >= timeout =>
+                {
+                    Some(entry.key)
+                }
+                _ => None,
+            })
     }
 
     fn awaiting(entry: &Entry, key: HeartbeatAttemptKey) -> bool {
@@ -107,7 +115,10 @@ impl PendingHeartbeat {
 
     pub(super) fn expire(&self, key: HeartbeatAttemptKey) -> bool {
         let mut entry = self.entry.write();
-        if entry.as_ref().is_some_and(|entry| Self::awaiting(entry, key)) {
+        if entry
+            .as_ref()
+            .is_some_and(|entry| Self::awaiting(entry, key))
+        {
             entry.take();
             true
         } else {

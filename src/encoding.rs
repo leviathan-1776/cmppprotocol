@@ -29,7 +29,9 @@ const MULTIPART_MAX_BYTES: usize = 134;
 /// 早期的长短信以大概率复用重启前仍在途的 reference，导致网关/终端错误重组。
 static UDH_REF_COUNTER: LazyLock<AtomicU32> = LazyLock::new(|| {
     use std::hash::{BuildHasher, Hasher};
-    let seed = std::collections::hash_map::RandomState::new().build_hasher().finish();
+    let seed = std::collections::hash_map::RandomState::new()
+        .build_hasher()
+        .finish();
     AtomicU32::new(seed as u32)
 });
 
@@ -109,9 +111,10 @@ impl<'a> SubmitContentPlan<'a> {
             });
         }
 
-        let total =
-            u8::try_from(self.ranges.len()).map_err(|_| Error::Config("long SMS segment 数量超过 255".to_string()))?;
-        let seq = u8::try_from(index + 1).map_err(|_| Error::Config("long SMS segment 序号超过 255".to_string()))?;
+        let total = u8::try_from(self.ranges.len())
+            .map_err(|_| Error::Config("long SMS segment 数量超过 255".to_string()))?;
+        let seq = u8::try_from(index + 1)
+            .map_err(|_| Error::Config("long SMS segment 序号超过 255".to_string()))?;
         let reference = reference
             .or(self.preferred_ref)
             .ok_or_else(|| Error::Config("long SMS 缺少 UDH reference".to_string()))?;
@@ -133,10 +136,16 @@ pub(crate) fn prepare_submit_content(content: &str) -> Result<SubmitContentPlan<
     prepare_content(content, choose_encoding(content))
 }
 
-pub(crate) fn prepare_content(content: &str, encoding: SmsEncoding) -> Result<SubmitContentPlan<'_>> {
+pub(crate) fn prepare_content(
+    content: &str,
+    encoding: SmsEncoding,
+) -> Result<SubmitContentPlan<'_>> {
     let total_bytes = match encoding {
         SmsEncoding::Ascii => content.len(),
-        SmsEncoding::Ucs2 => content.chars().map(|character| character.len_utf16() * 2).sum(),
+        SmsEncoding::Ucs2 => content
+            .chars()
+            .map(|character| character.len_utf16() * 2)
+            .sum(),
         SmsEncoding::Gbk => try_encode_content(content, encoding)?.len(),
     };
 
@@ -211,7 +220,8 @@ pub(crate) fn prepare_content(content: &str, encoding: SmsEncoding) -> Result<Su
         ranges
     };
 
-    let preferred_ref = (ranges.len() > 1).then(|| (UDH_REF_COUNTER.fetch_add(1, Ordering::Relaxed) & 0xFF) as u8);
+    let preferred_ref =
+        (ranges.len() > 1).then(|| (UDH_REF_COUNTER.fetch_add(1, Ordering::Relaxed) & 0xFF) as u8);
     Ok(SubmitContentPlan {
         content,
         encoding,

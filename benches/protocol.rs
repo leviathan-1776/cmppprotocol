@@ -82,7 +82,9 @@ fn bench_protocol(c: &mut Criterion) {
     });
 
     let short = "hello world".to_string();
-    c.bench_function("split_short_ascii", |b| b.iter(|| split_content(black_box(&short))));
+    c.bench_function("split_short_ascii", |b| {
+        b.iter(|| split_content(black_box(&short)))
+    });
 
     let long = "压".repeat(500);
     c.bench_function("split_long_ucs2_8seg", |b| {

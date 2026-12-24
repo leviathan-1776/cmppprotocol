@@ -2,8 +2,8 @@
 use cmppprotocol::encoding::SmsEncoding;
 use cmppprotocol::server::{MoMessage, ServerConnection, ServerEvent};
 use cmppprotocol::{
-    CMPP_VERSION_20, CmppConfig, CmppConnection, CmppFrameCodec, Connect, Deliver, DeliverReport, Error, Event,
-    MsgIdGenerator, Pdu, Result, SubmitOptions, decode_msg_content,
+    CMPP_VERSION_20, CmppConfig, CmppConnection, CmppFrameCodec, Connect, Deliver, DeliverReport,
+    Error, Event, MsgIdGenerator, Pdu, Result, SubmitOptions, decode_msg_content,
 };
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -77,9 +77,15 @@ async fn client_and_mock_server_complete_submit_report_and_mo() {
 
         let mo = mo.unwrap();
         assert_eq!(mo.msg_fmt, 8);
-        assert_eq!(decode_msg_content(mo.msg_fmt, mo.tp_udhi, &mo.msg_content), "测试上行");
+        assert_eq!(
+            decode_msg_content(mo.msg_fmt, mo.tp_udhi, &mo.msg_content),
+            "测试上行"
+        );
 
-        connection.close_with_timeout(Duration::from_secs(5)).await.unwrap();
+        connection
+            .close_with_timeout(Duration::from_secs(5))
+            .await
+            .unwrap();
         if let Some(event) = events.recv().await {
             panic!("unexpected event after close: {event:?}");
         }
@@ -125,7 +131,8 @@ async fn serve_once(stream: TcpStream, ids: Arc<MsgIdGenerator>) -> Result<()> {
                     dest_terminal_id: "13800138000".into(),
                     smsc_sequence: 7,
                 };
-                conn.send_report(report, &submit.src_id, &submit.service_id).await?;
+                conn.send_report(report, &submit.src_id, &submit.service_id)
+                    .await?;
                 conn.send_mo(
                     MoMessage {
                         src_terminal_id: "13800138000".into(),
@@ -201,7 +208,13 @@ async fn server_rejects_unsupported_versions_and_bad_login() {
     .unwrap();
 }
 
-async fn raw_connect(addr: SocketAddr, account: &str, password: &str, version: u8, sequence_id: u32) -> (Pdu, u32) {
+async fn raw_connect(
+    addr: SocketAddr,
+    account: &str,
+    password: &str,
+    version: u8,
+    sequence_id: u32,
+) -> (Pdu, u32) {
     let stream = TcpStream::connect(addr).await.unwrap();
     let (read_half, mut write_half) = stream.into_split();
     let connect = Connect::new(account, password, version);
@@ -216,7 +229,10 @@ async fn raw_connect(addr: SocketAddr, account: &str, password: &str, version: u
 
 #[test]
 fn msg_id_generator_validates_gateway_id_and_packs_fields() {
-    assert!(matches!(MsgIdGenerator::new(1 << 22), Err(Error::Config(_))));
+    assert!(matches!(
+        MsgIdGenerator::new(1 << 22),
+        Err(Error::Config(_))
+    ));
 
     let gateway_id = 0x2a_bcde;
     let ids = MsgIdGenerator::new(gateway_id).unwrap();

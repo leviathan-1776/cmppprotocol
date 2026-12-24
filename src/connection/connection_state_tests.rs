@@ -103,7 +103,10 @@ async fn tcp_options_are_applied_to_socket() {
         let stream = setup_tcp(&config).await.unwrap();
         let (_peer, _) = listener.accept().await.unwrap();
         assert_eq!(stream.nodelay().unwrap(), enabled);
-        assert_eq!(socket2::SockRef::from(&stream).keepalive().unwrap(), enabled);
+        assert_eq!(
+            socket2::SockRef::from(&stream).keepalive().unwrap(),
+            enabled
+        );
     }
 }
 
@@ -137,7 +140,13 @@ async fn configured_backpressure_budget_preserves_terminal_slot() {
     .await
     .expect("应采用 10ms 配置，不能仍等待默认 1 秒");
     assert!(matches!(result, Err(EventDispatchError::Backpressure)));
-    assert!(tx.try_send(Event::Disconnected(Error::ChannelClosed)).is_ok());
-    assert!(matches!(rx.recv().await, Some(Event::SubmitDropped { sequence_id: 1 })));
+    assert!(
+        tx.try_send(Event::Disconnected(Error::ChannelClosed))
+            .is_ok()
+    );
+    assert!(matches!(
+        rx.recv().await,
+        Some(Event::SubmitDropped { sequence_id: 1 })
+    ));
     assert!(matches!(rx.recv().await, Some(Event::Disconnected(_))));
 }

@@ -32,8 +32,8 @@
 use super::{FrameReader, SECRET, allocation_meter, percentile};
 use cmppprotocol::pdu::{ConnectResp, Deliver, SubmitResp, compute_authenticator_ismg};
 use cmppprotocol::{
-    CMPP_ACTIVE_TEST, CMPP_DELIVER_RESP, CMPP_SUBMIT, CMPP_TERMINATE, CMPP_VERSION_20, CmppConfig, CmppConnection,
-    CmppProtocolParams, ConnectionMetrics, Event, Pdu, SubmitOptions,
+    CMPP_ACTIVE_TEST, CMPP_DELIVER_RESP, CMPP_SUBMIT, CMPP_TERMINATE, CMPP_VERSION_20, CmppConfig,
+    CmppConnection, CmppProtocolParams, ConnectionMetrics, Event, Pdu, SubmitOptions,
 };
 use std::collections::HashMap;
 use std::process::Stdio;
@@ -75,8 +75,9 @@ struct Settings {
 impl Settings {
     fn parse(args: &HashMap<String, String>) -> Self {
         let number = |key: &str, default: u64| {
-            args.get(key)
-                .map_or(default, |s| s.parse().unwrap_or_else(|_| panic!("invalid {key}={s}")))
+            args.get(key).map_or(default, |s| {
+                s.parse().unwrap_or_else(|_| panic!("invalid {key}={s}"))
+            })
         };
         for key in args.keys() {
             assert!(
@@ -208,7 +209,11 @@ async fn gateway_worker(
         &writer,
         Pdu::ConnectResp(ConnectResp {
             status: 0,
-            authenticator_ismg: compute_authenticator_ismg(0, &connect.authenticator_source, SECRET),
+            authenticator_ismg: compute_authenticator_ismg(
+                0,
+                &connect.authenticator_source,
+                SECRET,
+            ),
             version: 0x20,
         }),
         header.sequence_id,
@@ -258,7 +263,9 @@ async fn gateway_worker(
             let sent_at = Instant::now();
             send_pdu(&writer, Pdu::Deliver(deliver.clone()), next_deliver).await;
             pending.insert(next_deliver, sent_at);
-            next_deliver = next_deliver.checked_add(1).expect("DELIVER sequence exhausted");
+            next_deliver = next_deliver
+                .checked_add(1)
+                .expect("DELIVER sequence exhausted");
             stats.sent += 1;
         }
         loop {
@@ -367,7 +374,10 @@ async fn gateway(settings: Settings) {
         let end = process_meter::snapshot();
         resources("gateway", phase, before, end, start.elapsed(), duration);
         for _ in 0..settings.connections {
-            drained_rx.recv().await.expect("gateway failed before drain");
+            drained_rx
+                .recv()
+                .await
+                .expect("gateway failed before drain");
         }
         println!("DRAINED phase={phase}");
         assert_eq!(input.next_line().await.unwrap().as_deref(), Some("END"));
@@ -456,11 +466,13 @@ async fn connect(port: u16, settings: &Settings) -> Client {
         while let Some(event) = rx.recv().await {
             let consumed = Instant::now();
             let mut s = event_stats.lock().unwrap();
-            let in_window =
-                s.start.is_some_and(|start| consumed >= start) && s.deadline.is_some_and(|end| consumed < end);
+            let in_window = s.start.is_some_and(|start| consumed >= start)
+                && s.deadline.is_some_and(|end| consumed < end);
             match event {
                 Event::SubmitResp {
-                    sequence_id, result, ..
+                    sequence_id,
+                    result,
+                    ..
                 } => {
                     assert_eq!(result, 0, "gateway rejected submit");
                     s.responses += 1;
@@ -540,10 +552,14 @@ async fn phase(
     output: &mut BufReader<tokio::process::ChildStdout>,
 ) {
     for client in clients {
-        assert!(!client.events.is_finished(), "event consumer already stopped");
+        assert!(
+            !client.events.is_finished(),
+            "event consumer already stopped"
+        );
         *client.stats.lock().unwrap() = ClientStats::default();
     }
-    let before_metrics: Vec<ConnectionMetrics> = clients.iter().map(|c| c.connection.metrics()).collect();
+    let before_metrics: Vec<ConnectionMetrics> =
+        clients.iter().map(|c| c.connection.metrics()).collect();
     let before_alloc = allocation_meter::snapshot();
     allocation_meter::enable(settings.alloc);
     let control_start = Instant::now();
@@ -570,7 +586,11 @@ async fn phase(
             let settings = settings.clone();
             submitters.spawn(async move {
                 let opts = SubmitOptions::new("SVC", "901234", "10690001", "13800138000")
-                    .dest_terminal_ids((0..settings.dest_count).map(|i| format!("1380000{i:04}")).collect());
+                    .dest_terminal_ids(
+                        (0..settings.dest_count)
+                            .map(|i| format!("1380000{i:04}"))
+                            .collect(),
+                    );
                 let content = if settings.long {
                     "压".repeat(500)
                 } else {
@@ -598,7 +618,9 @@ async fn phase(
                             eprintln!("submit failed: {error}");
                             s.failures += 1;
                             let ids = match error {
-                                cmppprotocol::Error::PartialSubmit { sequence_ids, .. } => sequence_ids,
+                                cmppprotocol::Error::PartialSubmit { sequence_ids, .. } => {
+                                    sequence_ids
+                                }
                                 _ => Vec::new(),
                             };
                             (ids, true)
@@ -606,7 +628,8 @@ async fn phase(
                     };
                     s.segments += ids.len() as u64;
                     if settings.sample_every > 0 {
-                        s.tracker.register(call, &ids, started, returned, sampled && !failed);
+                        s.tracker
+                            .register(call, &ids, started, returned, sampled && !failed);
                     }
                     if failed {
                         break;
@@ -624,7 +647,10 @@ async fn phase(
     tokio::time::timeout(Duration::from_secs(15) + settings.delay * 8, async {
         loop {
             let complete = clients.iter().all(|c| {
-                assert!(!c.events.is_finished(), "event consumer stopped during drain");
+                assert!(
+                    !c.events.is_finished(),
+                    "event consumer stopped during drain"
+                );
                 let s = c.stats.lock().unwrap();
                 assert!(
                     !s.disconnected && s.failures == 0 && s.timeouts == 0 && s.drops == 0,
@@ -637,7 +663,10 @@ async fn phase(
             }
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
-        assert_eq!(line(output, "DRAINED ").await, format!("DRAINED phase={phase}"));
+        assert_eq!(
+            line(output, "DRAINED ").await,
+            format!("DRAINED phase={phase}")
+        );
         input.write_all(b"END\n").await.unwrap();
     })
     .await
@@ -648,13 +677,19 @@ async fn phase(
     assert_eq!(sent, acked);
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
-            let consumed: u64 = clients.iter().map(|c| c.stats.lock().unwrap().delivers).sum();
+            let consumed: u64 = clients
+                .iter()
+                .map(|c| c.stats.lock().unwrap().delivers)
+                .sum();
             assert!(consumed <= acked, "extra DELIVER events");
             if consumed == acked {
                 break;
             }
             for c in clients {
-                assert!(!c.events.is_finished(), "event consumer stopped before DELIVER drain");
+                assert!(
+                    !c.events.is_finished(),
+                    "event consumer stopped before DELIVER drain"
+                );
             }
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
@@ -680,7 +715,10 @@ async fn phase(
         let mut s = c.stats.lock().unwrap();
         let m = c.connection.metrics();
         assert_eq!(s.segments, s.responses);
-        assert_eq!((s.failures, s.timeouts, s.drops, s.disconnected), (0, 0, 0, false));
+        assert_eq!(
+            (s.failures, s.timeouts, s.drops, s.disconnected),
+            (0, 0, 0, false)
+        );
         assert_eq!(
             (
                 m.submit_retries - before.submit_retries,
@@ -709,11 +747,24 @@ async fn phase(
         s.start = None;
         s.deadline = None;
     }
-    assert_eq!(segments, field(&gateway, "submits"), "gateway SUBMIT count mismatch");
+    assert_eq!(
+        segments,
+        field(&gateway, "submits"),
+        "gateway SUBMIT count mismatch"
+    );
     assert_eq!(delivers, acked);
-    assert_eq!(sampled as usize, call_latency.len(), "sampled calls missing terminals");
+    assert_eq!(
+        sampled as usize,
+        call_latency.len(),
+        "sampled calls missing terminals"
+    );
     distribution("client", phase, "call_to_all_terminals", &mut call_latency);
-    distribution("client", phase, "call_to_segment_terminal", &mut segment_latency);
+    distribution(
+        "client",
+        phase,
+        "call_to_segment_terminal",
+        &mut segment_latency,
+    );
     distribution("client", phase, "submit_return", &mut submit_return);
     println!(
         "RESULT_V2 schema=2 phase={phase} duration_secs={:.6} observed_secs={:.6} control_rtt_us={} connections={} segments={} responses={} responses_window={} responses_drain={} submit_rate={:.3} delivers={} delivers_window={} delivers_outside_window={} deliver_rate={:.3} early_terminals={} sampled_calls={} sample_every={} write_frames={} write_batches={} lifetime_event_depth_peak={} alloc_enabled={} allocations={} allocated_bytes={} healthy=true",
@@ -775,7 +826,15 @@ async fn client(settings: Settings) {
     }
     assert_eq!(line(&mut output, "READY").await, "READY");
     if !settings.warmup.is_zero() {
-        phase(&clients, &settings, "warmup", settings.warmup, &mut input, &mut output).await;
+        phase(
+            &clients,
+            &settings,
+            "warmup",
+            settings.warmup,
+            &mut input,
+            &mut output,
+        )
+        .await;
     }
     phase(
         &clients,
@@ -798,14 +857,18 @@ async fn client(settings: Settings) {
 
 pub async fn run(args: HashMap<String, String>) {
     let settings = Settings::parse(&args);
-    let diagnostic = args.get("close_diagnostics").map(String::as_str).unwrap_or("0");
+    let diagnostic = args
+        .get("close_diagnostics")
+        .map(String::as_str)
+        .unwrap_or("0");
     assert!(matches!(diagnostic, "0" | "1"), "invalid close_diagnostics");
     let role = args.get("role").map(String::as_str).unwrap_or("client");
     let _diagnostics = (diagnostic == "1").then(|| close_diagnostics::start(role));
     if diagnostic == "1" && role == "client" {
         println!("DIAG_CONFIG close_diagnostics=1 max_messages=64 max_samples=120");
     }
-    let budget = settings.duration + settings.warmup + settings.delay * 16 + Duration::from_secs(60);
+    let budget =
+        settings.duration + settings.warmup + settings.delay * 16 + Duration::from_secs(60);
     tokio::time::timeout(budget, async {
         match args.get("role").map(String::as_str).unwrap_or("client") {
             "client" => client(settings).await,

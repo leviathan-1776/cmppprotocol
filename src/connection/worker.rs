@@ -38,7 +38,10 @@ impl Drop for WorkerGuard {
     fn drop(&mut self) {
         let phase = self.inner.phase();
         let panicked = std::thread::panicking();
-        if panicked || phase == ConnectionPhase::Open || (!self.returned && phase != ConnectionPhase::Closed) {
+        if panicked
+            || phase == ConnectionPhase::Open
+            || (!self.returned && phase != ConnectionPhase::Closed)
+        {
             let reason = if panicked {
                 "panic"
             } else if self.returned {
@@ -47,10 +50,11 @@ impl Drop for WorkerGuard {
                 "在预期关闭前被取消"
             };
             log::error!("CMPP {} task {}，正在关闭连接", self.name, reason);
-            self.inner.finish(Some(Error::Io(std::io::Error::other(format!(
-                "CMPP {} task {}",
-                self.name, reason
-            )))));
+            self.inner
+                .finish(Some(Error::Io(std::io::Error::other(format!(
+                    "CMPP {} task {}",
+                    self.name, reason
+                )))));
         }
         self.inner.close.worker_finished();
     }
